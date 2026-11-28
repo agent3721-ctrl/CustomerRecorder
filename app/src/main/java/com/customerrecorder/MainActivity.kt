@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
             var meetingError by remember { mutableStateOf<String?>(null) }
             var bailianKey by remember { mutableStateOf("") }
             var generating by remember { mutableStateOf(false) }
+            var localProgress by remember { mutableStateOf("") }
             var currentTab by remember { mutableIntStateOf(0) }
             val accent = Color(0xFF146B66)
             MaterialTheme(
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
                                         summary = meeting?.summary.orEmpty()
                                         selectedCustomerId = meeting?.customerId
                                         meetingError = null
+                                        localProgress = ""
                                         bailianKey = ""
                                         currentTab = 1
                                     }) { Text("纪要") }
@@ -264,6 +266,34 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(Modifier.height(12.dp))
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !generating,
+                                onClick = {
+                                    generating = true
+                                    meetingError = "正在本机转写；首次使用需准备离线模型"
+                                    localProgress = "准备模型"
+                                    Thread {
+                                        val result = runCatching {
+                                            LocalTranscriber.transcribe(applicationContext, file) { progress ->
+                                                runOnUiThread { localProgress = progress }
+                                            }
+                                        }
+                                        runOnUiThread {
+                                            result.onSuccess {
+                                                transcript = it
+                                                meetingError = "本地转写完成，请校对工业术语和型号并保存"
+                                            }.onFailure { meetingError = it.message ?: "本地转写失败" }
+                                            localProgress = ""
+                                            generating = false
+                                        }
+                                    }.start()
+                                }
+                            ) { Text("本机离线转写（测试）") }
+                            if (localProgress.isNotBlank()) Text(localProgress)
+                            Text("不上传录音。当前为轻量中文模型，英文和产品型号可能识别不准。",
+                                style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(8.dp))
                             Button(
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = !generating && bailianKey.isNotBlank(),
