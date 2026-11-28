@@ -20,8 +20,8 @@ jobs:
         with:
           gradle-version: '8.9'
       - uses: android-actions/setup-android@v3
-      - name: Install Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
       - name: Build and check debug APK
         run: gradle :app:assembleDebug :app:lintDebug --no-daemon
       - name: Verify APK signature
