@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CustomerRecorder 客户录音助手</title>
+<style>body{font:16px system-ui,sans-serif;max-width:720px;margin:auto;padding:20px;background:#f6f7fa;color:#202530}main{background:white;padding:20px;border-radius:16px}button{border:0;border-radius:9px;padding:12px 16px;margin:4px;background:#1f5cc4;color:white}button:disabled{background:#aaa}textarea,input{box-sizing:border-box;width:100%;padding:12px;margin:7px 0 16px;border:1px solid #ccc;border-radius:8px;font:inherit}textarea{min-height:140px}label{font-weight:600}audio{width:100%}.hint{color:#666;font-size:14px}a{display:inline-block;margin:10px 0}</style></head>
+<body><main><h1>客户录音助手</h1><p class="hint">本地原型：录音和笔记不会自动上传。录音前请征得相关人员同意。</p>
+<p id="status" role="status">尚未开始录音</p>
+<button id="start">开始录音</button><button id="pause" disabled>暂停</button><button id="stop" disabled>停止并保存</button>
+<div id="result" hidden><h2>录音回放</h2><audio id="player" controls></audio><p><a id="audioDownload">下载录音文件</a></p></div>
+<h2>客户会议纪要</h2>
+<label for="customer">客户 / 项目</label><input id="customer" placeholder="例如：某工厂 PLC 改造项目">
+<label for="date">会议日期</label><input id="date" type="date">
+<label for="transcript">转写文本（当前版本请粘贴或手动输入）</label><textarea id="transcript" placeholder="下一版接入自动语音转写"></textarea>
+<button id="generate">生成纪要草稿</button>
+<label for="notes">可编辑纪要</label><textarea id="notes" style="min-height:240px" placeholder="点击生成纪要草稿"></textarea>
+<button id="download">下载 Markdown 纪要</button>
+<p class="hint">请核实技术参数、客户承诺与待办事项。关闭或刷新页面前务必下载文件；当前版本不提供云端存储或 AI 自动总结。</p>
+</main><script>
+const $=id=>document.getElementById(id);let recorder,stream,chunks=[],audioUrl;
+$('date').value=new Date().toLocaleDateString('en-CA');
+function status(s){$('status').textContent=s}
+$('start').onclick=async()=>{try{
+if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error('当前浏览器不支持录音，或页面未通过 HTTPS 打开');
+stream=await navigator.mediaDevices.getUserMedia({audio:true});
+const types=['audio/webm;codecs=opus','audio/mp4','audio/webm'];const mime=types.find(t=>MediaRecorder.isTypeSupported(t));
+recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);chunks=[];
+recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+recorder.onstop=()=>{const blob=new Blob(chunks,{type:recorder.mimeType||'audio/webm'});if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(blob);$('player').src=audioUrl;$('audioDownload').href=audioUrl;$('audioDownload').download='meeting-'+Date.now()+(blob.type.includes('mp4')?'.m4a':'.webm');$('result').hidden=false;stream.getTracks().forEach(t=>t.stop());status('录音已停止，请下载保存')};
+recorder.start();$('start').disabled=true;$('pause').disabled=false;$('stop').disabled=false;status('正在录音');
+}catch(e){status('无法开始录音：'+e.message)}};
+$('pause').onclick=()=>{if(!recorder)return;if(recorder.state==='recording'){recorder.pause();$('pause').textContent='继续';status('已暂停')}else if(recorder.state==='paused'){recorder.resume();$('pause').textContent='暂停';status('正在录音')}};
+$('stop').onclick=()=>{if(recorder&&recorder.state!=='inactive'){recorder.stop();$('start').disabled=false;$('pause').disabled=true;$('stop').disabled=true;$('pause').textContent='暂停'}};
+$('generate').onclick=()=>{$('notes').value='# 客户会议纪要\n\n客户/项目：'+($('customer').value||'待填写')+'\n日期：'+$('date').value+'\n\n## 沟通原文\n'+($('transcript').value||'（待补充转写文本）')+'\n\n## 客户需求\n- 待人工整理\n\n## 技术问题与待确认参数\n- 待核对原厂手册\n\n## 后续行动\n- [ ] 待确认负责人和截止时间\n';status('已生成可编辑纪要模板（非 AI 自动总结）')};
+$('download').onclick=()=>{const blob=new Blob([$('notes').value],{type:'text/markdown;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='meeting-notes-'+($('date').value||'draft')+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)};
+</script></body></html>
