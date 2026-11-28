@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
                                         summary = meeting?.summary.orEmpty()
                                         selectedCustomerId = meeting?.customerId
                                         meetingError = null
+                                        bailianKey = ""
                                     }) { Text("纪要") }
                                     TextButton(onClick = {
                                         player?.release()
@@ -184,14 +185,16 @@ class MainActivity : ComponentActivity() {
                                     Thread {
                                         val result = runCatching { BailianClient.transcribe(key, file) }
                                         runOnUiThread {
-                                            result.onSuccess { transcript = it; meetingError = "请检查并保存转写文本" }
+                                            result.onSuccess { transcript = it; meetingError = "转写完成，请检查文本后生成或保存纪要" }
                                                 .onFailure { meetingError = it.message ?: "转写失败" }
                                             generating = false
-                                            bailianKey = ""
                                         }
                                     }.start()
                                 }
                             ) { Text("上传此录音并开始云端转写") }
+                            if (transcript.isNotBlank() && bailianKey.isBlank()) {
+                                Text("转写完成。输入百炼 API Key 后可生成 AI 纪要。")
+                            }
                             Button(
                                 enabled = !generating && transcript.isNotBlank() && bailianKey.isNotBlank(),
                                 onClick = {
