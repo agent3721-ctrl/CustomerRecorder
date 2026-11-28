@@ -13,6 +13,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
@@ -90,12 +95,60 @@ class MainActivity : ComponentActivity() {
             var meetingError by remember { mutableStateOf<String?>(null) }
             var bailianKey by remember { mutableStateOf("") }
             var generating by remember { mutableStateOf(false) }
-            MaterialTheme {
-                Scaffold(topBar = { Text("工业自动化 AI 助手 · 本地录音", modifier = Modifier.padding(20.dp)) }) { inset ->
-                    Column(Modifier.padding(inset).padding(20.dp).verticalScroll(rememberScrollState())) {
-                        Text("会议录音与本地纪要", style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = {
+            var currentTab by remember { mutableIntStateOf(0) }
+            val accent = Color(0xFF146B66)
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = accent,
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xFFD9EFEB),
+                    background = Color(0xFFF4F7F5),
+                    surface = Color.White,
+                    onSurface = Color(0xFF172A28)
+                )
+            ) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    topBar = {
+                        Surface(color = Color.White, shadowElevation = 2.dp) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+                                Text("工业 AI 助手", style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold)
+                                Text("客户会议工作台", style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    },
+                    bottomBar = {
+                        NavigationBar(containerColor = Color.White) {
+                            listOf("录音", "纪要", "客户").forEachIndexed { index, label ->
+                                NavigationBarItem(
+                                    selected = currentTab == index,
+                                    onClick = { currentTab = index },
+                                    icon = { Text(listOf("录", "记", "客")[index]) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                ) { inset ->
+                    Column(Modifier.padding(inset).fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 20.dp)) {
+                        if (currentTab == 0) {
+                        Text("会议录音", style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(14.dp))
+                        Card(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                            Column(Modifier.padding(22.dp)) {
+                                Text(if (recording) "正在录音" else "准备开始", style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(8.dp))
+                                Text(if (recording) "锁屏后继续录音，可从通知栏停止并保存"
+                                     else "与客户面谈时点击下方按钮开始", style = MaterialTheme.typography.bodyMedium)
+                                Spacer(Modifier.height(18.dp))
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
                             if (!recording) { start { recordingState.value = true } }
                             else {
                                 startService(Intent(this@MainActivity, RecordingService::class.java).setAction("STOP"))
@@ -103,14 +156,35 @@ class MainActivity : ComponentActivity() {
                                 fileState.value = recordings()
                             }
                         }) { Text(if (recording) "停止并保存" else "开始录音") }
-                        Text("文件仅存储在本机应用私有目录。")
-                        Spacer(Modifier.height(18.dp))
-                        Text("录音文件", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = { fileState.value = recordings() }) { Text("刷新列表") }
+                                Text("录音保存在本机应用私有目录",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("最近录音", style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { fileState.value = recordings() }) { Text("刷新") }
+                        }
+                        if (files.isEmpty()) {
+                            Text("还没有录音", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 24.dp))
+                        }
                         Column {
                             files.forEach { file ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(file.name, modifier = Modifier.weight(1f))
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                                ) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text(java.text.DateFormat.getDateTimeInstance(
+                                        java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
+                                    ).format(java.util.Date(file.lastModified())),
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium)
                                     TextButton(onClick = {
                                         selectedFile = file
                                         val meeting = database.meetingForAudio(file.absolutePath)
@@ -120,6 +194,7 @@ class MainActivity : ComponentActivity() {
                                         selectedCustomerId = meeting?.customerId
                                         meetingError = null
                                         bailianKey = ""
+                                        currentTab = 1
                                     }) { Text("纪要") }
                                     TextButton(onClick = {
                                         player?.release()
@@ -139,12 +214,24 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }) { Text("播放") }
                                 }
-                                HorizontalDivider()
+                                }
+                            }
+                        }
+                        }
+                        if (currentTab == 1) {
+                        Text("会议纪要", style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(14.dp))
+                        if (selectedFile == null) {
+                            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text("先在「录音」页选择一段录音，点击「纪要」。",
+                                    modifier = Modifier.padding(20.dp))
                             }
                         }
                         selectedFile?.let { file ->
                             Spacer(Modifier.height(24.dp))
-                            Text("会议纪要 · ${file.name}", style = MaterialTheme.typography.titleMedium)
+                            Text("当前录音 · ${file.name}", style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary)
                             OutlinedTextField(
                                 value = meetingTitle, onValueChange = { meetingTitle = it },
                                 label = { Text("会议标题") }, modifier = Modifier.fillMaxWidth()
@@ -176,7 +263,9 @@ class MainActivity : ComponentActivity() {
                                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Spacer(Modifier.height(12.dp))
                             Button(
+                                modifier = Modifier.fillMaxWidth(),
                                 enabled = !generating && bailianKey.isNotBlank(),
                                 onClick = {
                                     generating = true
@@ -195,7 +284,9 @@ class MainActivity : ComponentActivity() {
                             if (transcript.isNotBlank() && bailianKey.isBlank()) {
                                 Text("转写完成。输入百炼 API Key 后可生成 AI 纪要。")
                             }
+                            Spacer(Modifier.height(8.dp))
                             Button(
+                                modifier = Modifier.fillMaxWidth(),
                                 enabled = !generating && transcript.isNotBlank() && bailianKey.isNotBlank(),
                                 onClick = {
                                     generating = true
@@ -213,7 +304,8 @@ class MainActivity : ComponentActivity() {
                                     }.start()
                                 }
                             ) { Text("发送转写文本并生成 AI 纪要") }
-                            Button(onClick = {
+                            Spacer(Modifier.height(10.dp))
+                            Button(modifier = Modifier.fillMaxWidth(), onClick = {
                                 try {
                                     database.saveMeeting(file.absolutePath, selectedCustomerId,
                                         meetingTitle, transcript, summary)
@@ -222,15 +314,24 @@ class MainActivity : ComponentActivity() {
                                     meetingError = error.message ?: "保存失败"
                                 }
                             }) { Text("保存纪要") }
-                            meetingError?.let { Text(it) }
+                            meetingError?.let {
+                                Text(it, color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 8.dp))
+                            }
                         }
-                        Spacer(Modifier.height(24.dp))
-                        Text("客户档案（本地保存）", style = MaterialTheme.typography.titleLarge)
+                        }
+                        if (currentTab == 2) {
+                        Text("客户档案", style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold)
+                        Text("仅保存在这台设备", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(18.dp))
                         OutlinedTextField(value = customerName, onValueChange = { customerName = it }, label = { Text("客户姓名 *") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = customerCompany, onValueChange = { customerCompany = it }, label = { Text("公司") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = customerPhone, onValueChange = { customerPhone = it }, label = { Text("联系电话") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = customerNotes, onValueChange = { customerNotes = it }, label = { Text("需求与备注") }, modifier = Modifier.fillMaxWidth())
-                        Button(onClick = {
+                        Spacer(Modifier.height(10.dp))
+                        Button(modifier = Modifier.fillMaxWidth(), onClick = {
                             if (customerName.isBlank()) customerError = "请填写客户姓名"
                             else try {
                                 database.addCustomer(customerName, customerCompany, customerPhone, customerNotes)
@@ -240,11 +341,20 @@ class MainActivity : ComponentActivity() {
                             } catch (e: Exception) { customerError = e.message ?: "保存失败" }
                         }) { Text("保存客户") }
                         customerError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Spacer(Modifier.height(20.dp))
+                        Text("已保存客户", style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold)
                         customers.forEach { customer ->
-                            Text(customer.name + if (customer.company.isNotBlank()) " · " + customer.company else "", style = MaterialTheme.typography.titleMedium)
-                            if (customer.phone.isNotBlank()) Text(customer.phone)
-                            if (customer.notes.isNotBlank()) Text(customer.notes)
-                            HorizontalDivider()
+                            Card(modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                shape = RoundedCornerShape(18.dp)) {
+                                Column(Modifier.padding(16.dp)) {
+                                    Text(customer.name + if (customer.company.isNotBlank()) " · " + customer.company else "",
+                                        style = MaterialTheme.typography.titleMedium)
+                                    if (customer.phone.isNotBlank()) Text(customer.phone)
+                                    if (customer.notes.isNotBlank()) Text(customer.notes)
+                                }
+                            }
+                        }
                         }
                     }
                 }
