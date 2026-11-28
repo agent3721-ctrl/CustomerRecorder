@@ -20,11 +20,16 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var onGranted: (() -> Unit)? = null
+    private var onRecordingStarted: (() -> Unit)? = null
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) onGranted?.invoke()
+        onGranted = null
     }
-    private fun start() {
-        val action = { ContextCompat.startForegroundService(this, Intent(this, RecordingService::class.java).setAction("START")) }
+    private fun start(onStarted: () -> Unit) {
+        val action = {
+            ContextCompat.startForegroundService(this, Intent(this, RecordingService::class.java).setAction("START"))
+            onStarted()
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) action()
         else { onGranted = action; permission.launch(Manifest.permission.RECORD_AUDIO) }
     }
@@ -40,7 +45,7 @@ class MainActivity : ComponentActivity() {
                         Text("第一阶段：面对面会议录音", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = {
-                            if (!recording) { start(); recording = true }
+                            if (!recording) { start { recording = true } }
                             else {
                                 startService(Intent(this@MainActivity, RecordingService::class.java).setAction("STOP"))
                                 recording = false
