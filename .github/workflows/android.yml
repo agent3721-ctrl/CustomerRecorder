@@ -1,12 +1,16 @@
 name: Android APK
 on:
   push:
+    tags:
+      - 'v*'
     paths:
       - 'app/**'
       - '*.gradle.kts'
       - 'gradle.properties'
       - '.github/workflows/android.yml'
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,3 +35,10 @@ jobs:
         with:
           name: CustomerRecorder-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+      - name: Publish test APK on tagged builds
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" app/build/outputs/apk/debug/app-debug.apk#CustomerRecorder-v0.5-local-test.apk \
+            --title "v0.5 本地转写测试版" --notes "内置离线中文转写模型。安装提示签名不一致时不要卸载旧版，以免丢失录音和客户资料。" --prerelease
