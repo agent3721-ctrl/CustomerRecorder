@@ -88,6 +88,8 @@ class MainActivity : ComponentActivity() {
             var summary by remember { mutableStateOf("") }
             var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
             var meetingError by remember { mutableStateOf<String?>(null) }
+            var bailianKey by remember { mutableStateOf("") }
+            var generating by remember { mutableStateOf(false) }
             MaterialTheme {
                 Scaffold(topBar = { Text("工业自动化 AI 助手 · 本地录音", modifier = Modifier.padding(20.dp)) }) { inset ->
                     Column(Modifier.padding(inset).padding(20.dp).verticalScroll(rememberScrollState())) {
@@ -167,6 +169,47 @@ class MainActivity : ComponentActivity() {
                                 label = { Text("会议纪要（手动编辑）") },
                                 modifier = Modifier.fillMaxWidth(), minLines = 4
                             )
+                            OutlinedTextField(
+                                value = bailianKey, onValueChange = { bailianKey = it },
+                                label = { Text("百炼 API Key（仅本次使用）") },
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                enabled = !generating && bailianKey.isNotBlank(),
+                                onClick = {
+                                    generating = true
+                                    meetingError = "正在上传录音并转写，请保持网络连接"
+                                    val key = bailianKey
+                                    Thread {
+                                        val result = runCatching { BailianClient.transcribe(key, file) }
+                                        runOnUiThread {
+                                            result.onSuccess { transcript = it; meetingError = "请检查并保存转写文本" }
+                                                .onFailure { meetingError = it.message ?: "转写失败" }
+                                            generating = false
+                                            bailianKey = ""
+                                        }
+                                    }.start()
+                                }
+                            ) { Text("上传此录音并开始云端转写") }
+                            Button(
+                                enabled = !generating && transcript.isNotBlank() && bailianKey.isNotBlank(),
+                                onClick = {
+                                    generating = true
+                                    meetingError = "正在生成，转写文本会发送到阿里云百炼"
+                                    val key = bailianKey
+                                    val text = transcript
+                                    Thread {
+                                        val result = runCatching { BailianClient.summarize(key, text) }
+                                        runOnUiThread {
+                                            result.onSuccess { summary = it; meetingError = "请检查并保存纪要" }
+                                                .onFailure { meetingError = it.message ?: "生成失败" }
+                                            generating = false
+                                            bailianKey = ""
+                                        }
+                                    }.start()
+                                }
+                            ) { Text("发送转写文本并生成 AI 纪要") }
                             Button(onClick = {
                                 try {
                                     database.saveMeeting(file.absolutePath, selectedCustomerId,
