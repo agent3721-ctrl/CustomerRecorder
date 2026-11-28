@@ -2,56 +2,122 @@ package com.customerrecorder
 
 import android.app.*
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import java.io.File
 
 class RecordingService : Service() {
+    companion object {
+        const val CHANGED = "com.customerrecorder.RECORDING_CHANGED"
+        const val STATUS_PERMISSION = "com.customerrecorder.RECORDING_STATUS"
+        @Volatile var startedAt = 0L
+            private set
+    }
+
     private var recorder: MediaRecorder? = null
+    private var pendingFile: File? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "START" -> startRecording()
-            "STOP" -> stopRecording()
+            "STOP" -> { stopRecording(); stopSelf() }
         }
         return START_NOT_STICKY
     }
+
     private fun startRecording() {
         if (recorder != null) return
-        val channel = NotificationChannel("recording", "会议录音", NotificationManager.IMPORTANCE_LOW)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("recording", "会议录音", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, RecordingService::class.java).setAction("STOP"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val notification = Notification.Builder(this, "recording")
-            .setContentTitle("正在录制会议").setContentText("录音保存在本机")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now).build()
-        if (Build.VERSION.SDK_INT >= 29) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        else startForeground(1, notification)
-        val dir = File(filesDir, "recordings").apply { mkdirs() }
-        val file = File(dir, "meeting_${System.currentTimeMillis()}.m4a")
+            .setContentTitle("正在录制会议")
+            .setContentText("录音保存在本机")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "停止并保存", stop).build())
+            .build()
         try {
+            startForeground(1, notification)
+            val directory = File(filesDir, "recordings")
+            check(directory.isDirectory || directory.mkdirs()) { "无法创建录音目录" }
+            val file = File.createTempFile("meeting_${System.currentTimeMillis()}_", ".part", directory)
+            pendingFile = file
             @Suppress("DEPRECATION")
-            val r = MediaRecorder()
-            r.setAudioSource(MediaRecorder.AudioSource.MIC)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setOutputFile(file.absolutePath)
-            r.prepare()
-            r.start()
-            recorder = r
-        } catch (e: Exception) {
-            recorder?.release()
-            recorder = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            val activeRecorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
+            recorder = activeRecorder
+            activeRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            activeRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            activeRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            activeRecorder.setOutputFile(file.absolutePath)
+            activeRecorder.setOnErrorListener { _, _, _ -> stopRecording(); stopSelf() }
+            activeRecorder.prepare()
+            @Suppress("WakelockTimeout")
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CustomerRecorder:microphone").apply { acquire() }
+            activeRecorder.start()
+            startedAt = SystemClock.elapsedRealtime()
+            publish()
+        } catch (error: Exception) {
+            android.util.Log.e("CustomerRecorder", "Recording could not start", error)
+            release()
+            pendingFile?.delete()
+            pendingFile = null
+            publish()
             stopSelf()
         }
     }
+
     private fun stopRecording() {
-        try { recorder?.stop() } catch (_: Exception) {}
+        val activeRecorder = recorder ?: return
+        var completed = false
+        try {
+            activeRecorder.stop()
+            completed = true
+        } catch (error: RuntimeException) {
+            android.util.Log.e("CustomerRecorder", "Recording could not finish", error)
+        } finally {
+            release()
+        }
+        val file = pendingFile
+        if (file != null) {
+            val saved = completed && file.length() > 0 &&
+                file.renameTo(File(file.parentFile, file.name.removeSuffix(".part") + ".m4a"))
+            if (!saved) file.delete()
+        }
+        pendingFile = null
+        startedAt = 0
+        publish()
+    }
+
+    private fun release() {
         recorder?.release()
         recorder = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
-    override fun onDestroy() { stopRecording(); super.onDestroy() }
+
+    private fun publish() {
+        sendBroadcast(Intent(CHANGED).setPackage(packageName), STATUS_PERMISSION)
+    }
+
+    override fun onDestroy() {
+        stopRecording()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
 }

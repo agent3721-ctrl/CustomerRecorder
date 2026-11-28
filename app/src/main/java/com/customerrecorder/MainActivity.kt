@@ -2,6 +2,10 @@ package com.customerrecorder
 
 import android.Manifest
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.Build
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Bundle
@@ -22,7 +26,36 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var onGranted: (() -> Unit)? = null
-    private var onRecordingStarted: (() -> Unit)? = null
+    private var recordingState = mutableStateOf(false)
+    private var fileState = mutableStateOf<List<File>>(emptyList())
+    private val recordingReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            recordingState.value = RecordingService.startedAt > 0
+            fileState.value = recordings()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(recordingReceiver, IntentFilter(RecordingService.CHANGED), RECEIVER_NOT_EXPORTED)
+        } else {
+            registerLegacyReceiver()
+        }
+        recordingState.value = RecordingService.startedAt > 0
+        fileState.value = recordings()
+    }
+
+    @Suppress("UnspecifiedRegisterReceiverFlag")
+    private fun registerLegacyReceiver() {
+        registerReceiver(recordingReceiver, IntentFilter(RecordingService.CHANGED),
+            RecordingService.STATUS_PERMISSION, null)
+    }
+
+    override fun onStop() {
+        unregisterReceiver(recordingReceiver)
+        super.onStop()
+    }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) onGranted?.invoke()
         onGranted = null
@@ -38,8 +71,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            var recording by remember { mutableStateOf(false) }
-            var files by remember { mutableStateOf(recordings()) }
+            val recording by recordingState
+            val files by fileState
             var player by remember { mutableStateOf<MediaPlayer?>(null) }
             val database = remember { CustomerDatabase(applicationContext) }
             var customers by remember { mutableStateOf(database.listCustomers()) }
@@ -54,27 +87,36 @@ class MainActivity : ComponentActivity() {
                         Text("第一阶段：面对面会议录音", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = {
-                            if (!recording) { start { recording = true } }
+                            if (!recording) { start { recordingState.value = true } }
                             else {
                                 startService(Intent(this@MainActivity, RecordingService::class.java).setAction("STOP"))
-                                recording = false
-                                files = recordings()
+                                recordingState.value = false
+                                fileState.value = recordings()
                             }
                         }) { Text(if (recording) "停止并保存" else "开始录音") }
                         Text("文件仅存储在本机应用私有目录。")
                         Spacer(Modifier.height(18.dp))
                         Text("录音文件", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = { files = recordings() }) { Text("刷新列表") }
+                        Button(onClick = { fileState.value = recordings() }) { Text("刷新列表") }
                         Column {
                             files.forEach { file ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(file.name, modifier = Modifier.weight(1f))
                                     TextButton(onClick = {
                                         player?.release()
-                                        player = MediaPlayer().apply {
-                                            setDataSource(file.absolutePath)
-                                            prepare()
-                                            start()
+                                        try {
+                                            player = MediaPlayer().apply {
+                                                setDataSource(file.absolutePath)
+                                                setOnCompletionListener { completed ->
+                                                    completed.release()
+                                                    player = null
+                                                }
+                                                prepare()
+                                                start()
+                                            }
+                                        } catch (error: Exception) {
+                                            player?.release()
+                                            player = null
                                         }
                                     }) { Text("播放") }
                                 }
@@ -108,5 +150,5 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private fun recordings(): List<File> = File(filesDir, "recordings").listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+    private fun recordings(): List<File> = File(filesDir, "recordings").listFiles { file -> file.isFile && file.extension == "m4a" }?.sortedByDescending { it.lastModified() } ?: emptyList()
 }
