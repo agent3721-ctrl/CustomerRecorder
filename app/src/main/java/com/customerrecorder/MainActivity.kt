@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -39,9 +41,16 @@ class MainActivity : ComponentActivity() {
             var recording by remember { mutableStateOf(false) }
             var files by remember { mutableStateOf(recordings()) }
             var player by remember { mutableStateOf<MediaPlayer?>(null) }
+            val database = remember { CustomerDatabase(applicationContext) }
+            var customers by remember { mutableStateOf(database.listCustomers()) }
+            var customerName by remember { mutableStateOf("") }
+            var customerCompany by remember { mutableStateOf("") }
+            var customerPhone by remember { mutableStateOf("") }
+            var customerNotes by remember { mutableStateOf("") }
+            var customerError by remember { mutableStateOf<String?>(null) }
             MaterialTheme {
                 Scaffold(topBar = { Text("工业自动化 AI 助手 · 本地录音", modifier = Modifier.padding(20.dp)) }) { inset ->
-                    Column(Modifier.padding(inset).padding(20.dp)) {
+                    Column(Modifier.padding(inset).padding(20.dp).verticalScroll(rememberScrollState())) {
                         Text("第一阶段：面对面会议录音", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = {
@@ -56,8 +65,8 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(18.dp))
                         Text("录音文件", style = MaterialTheme.typography.titleMedium)
                         Button(onClick = { files = recordings() }) { Text("刷新列表") }
-                        LazyColumn {
-                            items(files) { file ->
+                        Column {
+                            files.forEach { file ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(file.name, modifier = Modifier.weight(1f))
                                     TextButton(onClick = {
@@ -71,6 +80,28 @@ class MainActivity : ComponentActivity() {
                                 }
                                 HorizontalDivider()
                             }
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        Text("客户档案（本地保存）", style = MaterialTheme.typography.titleLarge)
+                        OutlinedTextField(value = customerName, onValueChange = { customerName = it }, label = { Text("客户姓名 *") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerCompany, onValueChange = { customerCompany = it }, label = { Text("公司") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerPhone, onValueChange = { customerPhone = it }, label = { Text("联系电话") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerNotes, onValueChange = { customerNotes = it }, label = { Text("需求与备注") }, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = {
+                            if (customerName.isBlank()) customerError = "请填写客户姓名"
+                            else try {
+                                database.addCustomer(customerName, customerCompany, customerPhone, customerNotes)
+                                customers = database.listCustomers()
+                                customerName = ""; customerCompany = ""; customerPhone = ""; customerNotes = ""
+                                customerError = null
+                            } catch (e: Exception) { customerError = e.message ?: "保存失败" }
+                        }) { Text("保存客户") }
+                        customerError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        customers.forEach { customer ->
+                            Text(customer.name + if (customer.company.isNotBlank()) " · " + customer.company else "", style = MaterialTheme.typography.titleMedium)
+                            if (customer.phone.isNotBlank()) Text(customer.phone)
+                            if (customer.notes.isNotBlank()) Text(customer.notes)
+                            HorizontalDivider()
                         }
                     }
                 }
