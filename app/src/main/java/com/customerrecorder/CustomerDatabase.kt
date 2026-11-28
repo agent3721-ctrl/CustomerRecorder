@@ -5,6 +5,15 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
+data class Meeting(
+    val id: Long,
+    val customerId: Long?,
+    val title: String,
+    val audioPath: String?,
+    val transcript: String,
+    val summary: String
+)
+
 data class Customer(
     val id: Long,
     val name: String,
@@ -72,6 +81,34 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
             }
         }
         return customers
+    }
+
+    fun meetingForAudio(audioPath: String): Meeting? {
+        readableDatabase.query(
+            "meetings", arrayOf("id", "customer_id", "title", "audio_path", "transcript", "summary"),
+            "audio_path = ?", arrayOf(audioPath), null, null, "id DESC", "1"
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            return Meeting(cursor.getLong(0), if (cursor.isNull(1)) null else cursor.getLong(1),
+                cursor.getString(2), cursor.getString(3), cursor.getString(4), cursor.getString(5))
+        }
+    }
+
+    fun saveMeeting(
+        audioPath: String, customerId: Long?, title: String, transcript: String, summary: String
+    ) {
+        require(title.isNotBlank()) { "请填写会议标题" }
+        val existing = meetingForAudio(audioPath)
+        val values = ContentValues().apply {
+            if (customerId == null) putNull("customer_id") else put("customer_id", customerId)
+            put("title", title.trim())
+            put("audio_path", audioPath)
+            put("transcript", transcript.trim())
+            put("summary", summary.trim())
+            if (existing == null) put("created_at", System.currentTimeMillis())
+        }
+        if (existing == null) writableDatabase.insertOrThrow("meetings", null, values)
+        else writableDatabase.update("meetings", values, "id = ?", arrayOf(existing.id.toString()))
     }
 
     fun addMeeting(customerId: Long?, title: String, audioPath: String?): Long {

@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -81,10 +82,16 @@ class MainActivity : ComponentActivity() {
             var customerPhone by remember { mutableStateOf("") }
             var customerNotes by remember { mutableStateOf("") }
             var customerError by remember { mutableStateOf<String?>(null) }
+            var selectedFile by remember { mutableStateOf<File?>(null) }
+            var meetingTitle by remember { mutableStateOf("") }
+            var transcript by remember { mutableStateOf("") }
+            var summary by remember { mutableStateOf("") }
+            var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
+            var meetingError by remember { mutableStateOf<String?>(null) }
             MaterialTheme {
                 Scaffold(topBar = { Text("工业自动化 AI 助手 · 本地录音", modifier = Modifier.padding(20.dp)) }) { inset ->
                     Column(Modifier.padding(inset).padding(20.dp).verticalScroll(rememberScrollState())) {
-                        Text("第一阶段：面对面会议录音", style = MaterialTheme.typography.titleLarge)
+                        Text("会议录音与本地纪要", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = {
                             if (!recording) { start { recordingState.value = true } }
@@ -102,6 +109,15 @@ class MainActivity : ComponentActivity() {
                             files.forEach { file ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(file.name, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        selectedFile = file
+                                        val meeting = database.meetingForAudio(file.absolutePath)
+                                        meetingTitle = meeting?.title ?: file.nameWithoutExtension
+                                        transcript = meeting?.transcript.orEmpty()
+                                        summary = meeting?.summary.orEmpty()
+                                        selectedCustomerId = meeting?.customerId
+                                        meetingError = null
+                                    }) { Text("纪要") }
                                     TextButton(onClick = {
                                         player?.release()
                                         try {
@@ -122,6 +138,45 @@ class MainActivity : ComponentActivity() {
                                 }
                                 HorizontalDivider()
                             }
+                        }
+                        selectedFile?.let { file ->
+                            Spacer(Modifier.height(24.dp))
+                            Text("会议纪要 · ${file.name}", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = meetingTitle, onValueChange = { meetingTitle = it },
+                                label = { Text("会议标题") }, modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("关联客户")
+                            Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+                                FilterChip(selected = selectedCustomerId == null,
+                                    onClick = { selectedCustomerId = null }, label = { Text("未关联") })
+                                customers.forEach { customer ->
+                                    Spacer(Modifier.width(8.dp))
+                                    FilterChip(selected = selectedCustomerId == customer.id,
+                                        onClick = { selectedCustomerId = customer.id },
+                                        label = { Text(customer.name) })
+                                }
+                            }
+                            OutlinedTextField(
+                                value = transcript, onValueChange = { transcript = it },
+                                label = { Text("转写文本（手动录入）") },
+                                modifier = Modifier.fillMaxWidth(), minLines = 4
+                            )
+                            OutlinedTextField(
+                                value = summary, onValueChange = { summary = it },
+                                label = { Text("会议纪要（手动编辑）") },
+                                modifier = Modifier.fillMaxWidth(), minLines = 4
+                            )
+                            Button(onClick = {
+                                try {
+                                    database.saveMeeting(file.absolutePath, selectedCustomerId,
+                                        meetingTitle, transcript, summary)
+                                    meetingError = "已保存在本机"
+                                } catch (error: Exception) {
+                                    meetingError = error.message ?: "保存失败"
+                                }
+                            }) { Text("保存纪要") }
+                            meetingError?.let { Text(it) }
                         }
                         Spacer(Modifier.height(24.dp))
                         Text("客户档案（本地保存）", style = MaterialTheme.typography.titleLarge)
