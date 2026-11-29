@@ -358,7 +358,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth(), minLines = 4
                             )
                             OutlinedTextField(
-                                value = bailianKey, onValueChange = { bailianKey = it },
+                                value = bailianKey, onValueChange = { bailianKey = it; keyStatus = null },
                                 label = { Text("百炼 API Key") },
                                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth()
@@ -370,9 +370,11 @@ class MainActivity : ComponentActivity() {
                                         .onFailure { keyStatus = it.message ?: "保存失败" }
                                 }) { Text("保存 / 修改 Key") }
                                 TextButton(onClick = {
-                                    SecretStore.delete(applicationContext)
-                                    bailianKey = ""
-                                    keyStatus = "已删除本机保存的 API Key"
+                                    runCatching { SecretStore.delete(applicationContext) }
+                                        .onSuccess {
+                                            bailianKey = ""
+                                            keyStatus = "已删除本机保存的 API Key"
+                                        }.onFailure { keyStatus = it.message ?: "删除失败" }
                                 }) { Text("删除 Key") }
                             }
                             keyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

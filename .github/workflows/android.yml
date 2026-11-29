@@ -40,5 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" app/build/outputs/apk/debug/app-debug.apk#CustomerRecorder-v0.5-local-test.apk \
-            --title "v0.5 本地转写测试版" --notes "内置离线中文转写模型。安装提示签名不一致时不要卸载旧版，以免丢失录音和客户资料。" --prerelease
+          cp app/build/outputs/apk/debug/app-debug.apk "CustomerRecorder-${GITHUB_REF_NAME}.apk"
+          gh release create "$GITHUB_REF_NAME" "CustomerRecorder-${GITHUB_REF_NAME}.apk" \
+            --title "$GITHUB_REF_NAME 整合测试版" \
+            --notes "包含录音、离线/云端转写、纪要、客户档案和手动备份。调试包签名可能变化；升级前请处理旧版数据。" --prerelease

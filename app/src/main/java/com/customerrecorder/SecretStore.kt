@@ -33,10 +33,10 @@ object SecretStore {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8))
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("value", Base64.encodeToString(encrypted, Base64.NO_WRAP))
             .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .apply()
+            .commit()) { "API Key 保存失败" }
     }
 
     fun load(context: Context): String {
@@ -52,6 +52,7 @@ object SecretStore {
     }
 
     fun delete(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()) {
+            "API Key 删除失败" }
     }
 }
