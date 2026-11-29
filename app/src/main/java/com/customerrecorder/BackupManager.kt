@@ -22,6 +22,12 @@ object BackupManager {
             if (!item.isNull("audio")) require(item.getString("audio") in names) {
                 "会议录音缺失：${item.getString("audio")}" }
         }
+        val issues = data.getJSONArray("issues")
+        for (i in 0 until issues.length()) {
+            val item = issues.getJSONObject(i)
+            if (!item.isNull("source_audio")) require(item.getString("source_audio") in names) {
+                "痛点关联录音缺失：${item.getString("source_audio")}" }
+        }
         val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入备份文件")
         ZipOutputStream(stream.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("data.json"))
@@ -81,12 +87,20 @@ object BackupManager {
                 }
             }
             val data = json ?: error("备份缺少数据索引")
-            require(data.getInt("version") == 1) { "不支持此备份版本" }
+            require(data.getInt("version") in 1..3) { "不支持此备份版本" }
             val meetings = data.getJSONArray("meetings")
             for (i in 0 until meetings.length()) {
                 val item = meetings.getJSONObject(i)
                 if (!item.isNull("audio")) require(item.getString("audio") in files) {
                     "备份缺少录音：${item.getString("audio")}" }
+            }
+            if (data.getInt("version") >= 2) {
+                val issues = data.getJSONArray("issues")
+                for (i in 0 until issues.length()) {
+                    val item = issues.getJSONObject(i)
+                    if (!item.isNull("source_audio")) require(item.getString("source_audio") in files) {
+                        "备份缺少痛点关联录音：${item.getString("source_audio")}" }
+                }
             }
             val targetDir = File(context.filesDir, "recordings")
             check(targetDir.isDirectory || targetDir.mkdirs()) { "无法创建录音目录" }

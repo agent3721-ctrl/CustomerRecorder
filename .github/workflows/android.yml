@@ -27,7 +27,7 @@ jobs:
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
       - name: Build and check debug APK
-        run: gradle :app:assembleDebug :app:lintDebug --no-daemon
+        run: gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest --no-daemon
       - name: Verify APK signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
@@ -43,4 +43,4 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "CustomerRecorder-${GITHUB_REF_NAME}.apk"
           gh release create "$GITHUB_REF_NAME" "CustomerRecorder-${GITHUB_REF_NAME}.apk" \
             --title "$GITHUB_REF_NAME 整合测试版" \
-            --notes "包含录音、离线/云端转写、纪要、客户档案和手动备份。调试包签名可能变化；升级前请处理旧版数据。" --prerelease
+            --notes "包含本地录音与转写、AI 纪要、客户跟进、资料检索和手动备份。调试包签名可能变化；升级前请导出旧版备份。" --prerelease

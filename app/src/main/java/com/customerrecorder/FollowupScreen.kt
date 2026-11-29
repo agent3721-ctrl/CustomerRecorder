@@ -1,0 +1,186 @@
+package com.customerrecorder
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+/** Customer facts are saved only after the user reviews and confirms these fields. */
+@Composable
+fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
+    initialCustomerId: Long?, draft: FollowupDraft?, sourceAudio: String?,
+    clearDraft: () -> Unit, onCustomerSelected: (Long) -> Unit) {
+    var customerId by remember(initialCustomerId) { mutableStateOf(initialCustomerId) }
+    var quote by remember(draft) { mutableStateOf(draft?.quote.orEmpty()) }
+    var description by remember(draft) { mutableStateOf(draft?.description.orEmpty()) }
+    var missingInfo by remember(draft) { mutableStateOf(draft?.missingInfo.orEmpty()) }
+    var action by remember(draft) { mutableStateOf(draft?.action.orEmpty()) }
+    var owner by remember(draft) { mutableStateOf("我") }
+    var dueDate by remember(draft) { mutableStateOf("") }
+    var goal by remember(draft) { mutableStateOf(draft?.opportunityGoal.orEmpty()) }
+    var currentState by remember(draft) { mutableStateOf(draft?.currentState.orEmpty()) }
+    var missingData by remember(draft) { mutableStateOf(draft?.missingData.orEmpty()) }
+    var pilot by remember(draft) { mutableStateOf(draft?.pilot.orEmpty()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var finishingTask by remember { mutableStateOf<FollowupTask?>(null) }
+    var taskResult by remember { mutableStateOf("") }
+
+    finishingTask?.let { task ->
+        AlertDialog(onDismissRequest = { finishingTask = null },
+            title = { Text("完成待办") },
+            text = { OutlinedTextField(value = taskResult, onValueChange = { taskResult = it },
+                label = { Text("实际处理结果") }, minLines = 2) },
+            confirmButton = { TextButton(onClick = {
+                runCatching { database.completeTask(task.id, taskResult) }
+                    .onSuccess { refresh++; finishingTask = null; taskResult = ""; message = "处理结果已保存" }
+                    .onFailure { message = it.message ?: "保存失败" }
+            }) { Text("保存结果") } },
+            dismissButton = { TextButton(onClick = { finishingTask = null }) { Text("取消") } })
+    }
+
+    Text("客户跟进", style = MaterialTheme.typography.headlineSmall)
+    Text("客户原话、待办和数字化机会由你确认后保存",
+        style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        customers.forEach { customer ->
+            FilterChip(selected = customerId == customer.id,
+                onClick = {
+                    customerId = customer.id
+                    onCustomerSelected(customer.id)
+                    message = null
+                    clearDraft()
+                },
+                label = { Text(customer.name) })
+            Spacer(Modifier.width(8.dp))
+        }
+    }
+    if (customerId == null) {
+        Text("请先在「客户」页建立或选择客户")
+        return
+    }
+    val chosenId = customerId ?: return
+    val issues = remember(chosenId, refresh) { database.listIssues(chosenId) }
+    val tasks = remember(chosenId, refresh) { database.listTasks(chosenId) }
+    val opportunities = remember(chosenId, refresh) { database.listOpportunities(chosenId) }
+
+    Card(Modifier.fillMaxWidth().padding(top = 12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("拜访前速览", style = MaterialTheme.typography.titleMedium)
+            Text("未完成待办 ${tasks.count { it.status != "已完成" }} 项 · 未解决痛点 ${issues.count { it.status != "已解决" }} 项")
+            tasks.firstOrNull { it.status != "已完成" }?.let {
+                Text("下一步：${it.action}")
+            }
+        }
+    }
+
+    Spacer(Modifier.height(16.dp))
+    Text("新增痛点与待办", style = MaterialTheme.typography.titleLarge)
+    OutlinedTextField(quote, { quote = it }, label = { Text("客户原话 *") },
+        modifier = Modifier.fillMaxWidth(), minLines = 2)
+    OutlinedTextField(description, { description = it }, label = { Text("观察到的痛点 *") },
+        modifier = Modifier.fillMaxWidth(), minLines = 2)
+    OutlinedTextField(missingInfo, { missingInfo = it }, label = { Text("还需核实") },
+        modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(action, { action = it }, label = { Text("下一步具体动作 *") },
+        modifier = Modifier.fillMaxWidth())
+    Row {
+        OutlinedTextField(owner, { owner = it }, label = { Text("负责人 *") },
+            modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        OutlinedTextField(dueDate, { dueDate = it }, label = { Text("截止日 YYYY-MM-DD") },
+            modifier = Modifier.weight(1.5f))
+    }
+    Button(onClick = {
+        runCatching {
+            database.createIssueAndTask(chosenId, quote, description, missingInfo,
+                sourceAudio, action, owner, dueDate)
+        }.onSuccess {
+            clearDraft()
+            quote = ""; description = ""; missingInfo = ""; action = ""; dueDate = ""
+            refresh++; message = "痛点和待办已保存"
+        }.onFailure { message = it.message ?: "保存失败" }
+    }, modifier = Modifier.fillMaxWidth()) { Text("确认并保存痛点与待办") }
+
+    Spacer(Modifier.height(20.dp))
+    Text("数字化机会（可选）", style = MaterialTheme.typography.titleLarge)
+    Text("有明确改善目标时再保存，线索不等于项目承诺。",
+        style = MaterialTheme.typography.bodySmall)
+    OutlinedTextField(goal, { goal = it }, label = { Text("客户希望改善的指标或目标") },
+        modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(currentState, { currentState = it }, label = { Text("现有设备与数据") },
+        modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(missingData, { missingData = it }, label = { Text("缺少的数据") },
+        modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(pilot, { pilot = it }, label = { Text("可行的小试点") },
+        modifier = Modifier.fillMaxWidth())
+    OutlinedButton(onClick = {
+        runCatching { database.addOpportunity(chosenId, goal, currentState, missingData, pilot) }
+            .onSuccess {
+                goal = ""; currentState = ""; missingData = ""; pilot = ""
+                refresh++; message = "数字化机会已保存为线索"
+            }.onFailure { message = it.message ?: "保存失败" }
+    }, modifier = Modifier.fillMaxWidth()) { Text("保存数字化线索") }
+    message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+
+    Spacer(Modifier.height(20.dp))
+    Text("未完成待办", style = MaterialTheme.typography.titleLarge)
+    tasks.filter { it.status != "已完成" }.forEach { task ->
+        Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(task.action, style = MaterialTheme.typography.titleMedium)
+                Text("负责人：${task.owner} · 截止：${task.dueDate.ifBlank { "待定" }}")
+                TextButton(onClick = { finishingTask = task; taskResult = "" }) { Text("填写处理结果") }
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Text("历史痛点", style = MaterialTheme.typography.titleLarge)
+    issues.forEach { issue ->
+        Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(issue.description, style = MaterialTheme.typography.titleMedium)
+                Text("客户原话：${issue.quote}")
+                if (issue.missingInfo.isNotBlank()) Text("待核实：${issue.missingInfo}")
+                Text("状态：${issue.status}")
+                database.listCitations(issue.id).forEach { citation ->
+                    Text("参考：${citation.manualName} ${citation.version} 第 ${citation.page} 页")
+                    Text(citation.excerpt, style = MaterialTheme.typography.bodySmall)
+                }
+                if (issue.status != "已解决") TextButton(onClick = {
+                    database.setIssueStatus(issue.id, "已解决"); refresh++
+                }) { Text("标记已解决") }
+            }
+        }
+    }
+    if (tasks.any { it.status == "已完成" }) {
+        Spacer(Modifier.height(16.dp))
+        Text("已完成待办", style = MaterialTheme.typography.titleLarge)
+        tasks.filter { it.status == "已完成" }.forEach { task ->
+            Text("${task.action} · ${task.result}", modifier = Modifier.padding(vertical = 5.dp))
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Text("数字化线索", style = MaterialTheme.typography.titleLarge)
+    opportunities.forEach { item ->
+        Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(item.goal, style = MaterialTheme.typography.titleMedium)
+                if (item.currentState.isNotBlank()) Text("现状：${item.currentState}")
+                if (item.missingData.isNotBlank()) Text("缺少数据：${item.missingData}")
+                if (item.pilot.isNotBlank()) Text("试点：${item.pilot}")
+                Text("状态：${item.status}")
+                if (item.status == "线索") TextButton(onClick = {
+                    database.setOpportunityStatus(item.id, "试点中"); refresh++
+                }) { Text("开始试点") }
+                if (item.status == "试点中") TextButton(onClick = {
+                    database.setOpportunityStatus(item.id, "已结束"); refresh++
+                }) { Text("结束试点") }
+            }
+        }
+    }
+}

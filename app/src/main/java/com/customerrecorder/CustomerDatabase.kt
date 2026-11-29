@@ -24,8 +24,20 @@ data class Customer(
     val notes: String
 )
 
+data class Issue(val id: Long, val customerId: Long, val quote: String,
+    val description: String, val missingInfo: String, val sourceAudio: String?, val status: String)
+
+data class FollowupTask(val id: Long, val issueId: Long, val action: String,
+    val owner: String, val dueDate: String, val status: String, val result: String)
+
+data class Opportunity(val id: Long, val customerId: Long, val goal: String,
+    val currentState: String, val missingData: String, val pilot: String, val status: String)
+
+data class IssueCitation(val id: Long, val issueId: Long, val manualName: String,
+    val version: String, val page: Int, val excerpt: String)
+
 /** Local-only customer database. No network permission or remote sync is required. */
-class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_recorder.db", null, 1) {
+class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_recorder.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE customers (
@@ -49,10 +61,40 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
             )"""
         )
         db.execSQL("CREATE INDEX idx_meetings_customer ON meetings(customer_id)")
+        createFollowupTables(db)
+        createCitationTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Add non-destructive migrations here when increasing the schema version.
+        if (oldVersion < 2) createFollowupTables(db)
+        if (oldVersion < 3) createCitationTable(db)
+    }
+
+    private fun createCitationTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS issue_citations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL,
+            manual_name TEXT NOT NULL, version TEXT NOT NULL,
+            page_number INTEGER NOT NULL, excerpt TEXT NOT NULL,
+            created_at INTEGER NOT NULL)""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_citations_issue ON issue_citations(issue_id)")
+    }
+
+    private fun createFollowupTables(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS issues (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL,
+            quote TEXT NOT NULL, description TEXT NOT NULL, missing_info TEXT NOT NULL,
+            source_audio TEXT, status TEXT NOT NULL DEFAULT '待处理', created_at INTEGER NOT NULL)""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS followup_tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL,
+            action TEXT NOT NULL, owner TEXT NOT NULL, due_date TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT '待办', result TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL)""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS opportunities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL,
+            goal TEXT NOT NULL, current_state TEXT NOT NULL, missing_data TEXT NOT NULL,
+            pilot TEXT NOT NULL, status TEXT NOT NULL DEFAULT '线索', created_at INTEGER NOT NULL)""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_issues_customer ON issues(customer_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_opportunities_customer ON opportunities(customer_id)")
     }
 
     fun addCustomer(name: String, company: String, phone: String, notes: String): Long {
@@ -148,10 +190,138 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
         require(file.isFile) { "录音不存在" }
         check(file.delete()) { "删除录音失败" }
         writableDatabase.delete("meetings", "audio_path = ?", arrayOf(file.absolutePath))
+        writableDatabase.execSQL("UPDATE issues SET source_audio = NULL WHERE source_audio = ?",
+            arrayOf(file.absolutePath))
+    }
+
+    fun addIssue(customerId: Long, quote: String, description: String,
+                 missingInfo: String, sourceAudio: String?): Long {
+        require(quote.isNotBlank() && description.isNotBlank()) { "请填写客户原话和痛点描述" }
+        val values = ContentValues().apply {
+            put("customer_id", customerId)
+            put("quote", quote.trim())
+            put("description", description.trim())
+            put("missing_info", missingInfo.trim())
+            if (sourceAudio == null) putNull("source_audio") else put("source_audio", sourceAudio)
+            put("created_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertOrThrow("issues", null, values)
+    }
+
+    fun listIssues(customerId: Long): List<Issue> = buildList {
+        readableDatabase.rawQuery(
+            "SELECT id,customer_id,quote,description,missing_info,source_audio,status " +
+                "FROM issues WHERE customer_id=? ORDER BY id DESC", arrayOf(customerId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) add(Issue(cursor.getLong(0), cursor.getLong(1),
+                cursor.getString(2), cursor.getString(3), cursor.getString(4),
+                if (cursor.isNull(5)) null else cursor.getString(5), cursor.getString(6)))
+        }
+    }
+
+    fun addCitation(issueId: Long, hit: ManualHit): Long {
+        require(hit.excerpt.isNotBlank()) { "引用片段为空" }
+        return writableDatabase.insertOrThrow("issue_citations", null, ContentValues().apply {
+            put("issue_id", issueId); put("manual_name", hit.manualName)
+            put("version", hit.version); put("page_number", hit.page)
+            put("excerpt", hit.excerpt); put("created_at", System.currentTimeMillis())
+        })
+    }
+
+    fun listCitations(issueId: Long): List<IssueCitation> = buildList {
+        readableDatabase.rawQuery(
+            "SELECT id,issue_id,manual_name,version,page_number,excerpt " +
+                "FROM issue_citations WHERE issue_id=? ORDER BY id DESC",
+            arrayOf(issueId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) add(IssueCitation(cursor.getLong(0), cursor.getLong(1),
+                cursor.getString(2), cursor.getString(3), cursor.getInt(4), cursor.getString(5)))
+        }
+    }
+
+    fun setIssueStatus(id: Long, status: String) {
+        require(status == "待处理" || status == "已解决") { "无效状态" }
+        writableDatabase.execSQL("UPDATE issues SET status=? WHERE id=?", arrayOf(status, id))
+    }
+
+    fun addTask(issueId: Long, action: String, owner: String, dueDate: String): Long {
+        require(action.isNotBlank()) { "请填写具体待办动作" }
+        if (dueDate.isNotBlank()) require(runCatching { java.time.LocalDate.parse(dueDate.trim()) }.isSuccess) {
+            "截止日请用 YYYY-MM-DD 格式" }
+        val values = ContentValues().apply {
+            put("issue_id", issueId)
+            put("action", action.trim())
+            put("owner", owner.trim())
+            put("due_date", dueDate.trim())
+            put("created_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertOrThrow("followup_tasks", null, values)
+    }
+
+    fun createIssueAndTask(customerId: Long, quote: String, description: String,
+        missingInfo: String, sourceAudio: String?, action: String, owner: String,
+        dueDate: String): Long {
+        require(owner.isNotBlank()) { "请填写待办负责人" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val issueId = addIssue(customerId, quote, description, missingInfo, sourceAudio)
+            addTask(issueId, action, owner, dueDate)
+            db.setTransactionSuccessful()
+            return issueId
+        } finally { db.endTransaction() }
+    }
+
+    fun listTasks(customerId: Long): List<FollowupTask> = buildList {
+        readableDatabase.rawQuery(
+            "SELECT t.id,t.issue_id,t.action,t.owner,t.due_date,t.status,t.result " +
+                "FROM followup_tasks t JOIN issues i ON i.id=t.issue_id " +
+                "WHERE i.customer_id=? ORDER BY t.id DESC", arrayOf(customerId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) add(FollowupTask(cursor.getLong(0), cursor.getLong(1),
+                cursor.getString(2), cursor.getString(3), cursor.getString(4),
+                cursor.getString(5), cursor.getString(6)))
+        }
+    }
+
+    fun completeTask(id: Long, result: String) {
+        require(result.isNotBlank()) { "请填写处理结果" }
+        writableDatabase.execSQL("UPDATE followup_tasks SET status='已完成',result=? WHERE id=?",
+            arrayOf(result.trim(), id))
+    }
+
+    fun addOpportunity(customerId: Long, goal: String, currentState: String,
+                       missingData: String, pilot: String): Long {
+        require(goal.isNotBlank()) { "请填写客户希望改善的指标或目标" }
+        val values = ContentValues().apply {
+            put("customer_id", customerId)
+            put("goal", goal.trim())
+            put("current_state", currentState.trim())
+            put("missing_data", missingData.trim())
+            put("pilot", pilot.trim())
+            put("created_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertOrThrow("opportunities", null, values)
+    }
+
+    fun listOpportunities(customerId: Long): List<Opportunity> = buildList {
+        readableDatabase.rawQuery(
+            "SELECT id,customer_id,goal,current_state,missing_data,pilot,status " +
+                "FROM opportunities WHERE customer_id=? ORDER BY id DESC", arrayOf(customerId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) add(Opportunity(cursor.getLong(0), cursor.getLong(1),
+                cursor.getString(2), cursor.getString(3), cursor.getString(4),
+                cursor.getString(5), cursor.getString(6)))
+        }
+    }
+
+    fun setOpportunityStatus(id: Long, status: String) {
+        require(status in setOf("线索", "试点中", "已结束")) { "无效状态" }
+        writableDatabase.execSQL("UPDATE opportunities SET status=? WHERE id=?", arrayOf(status, id))
     }
 
     fun exportJson(): JSONObject {
-        val result = JSONObject().put("version", 1)
+        val result = JSONObject().put("version", 3)
         val customers = JSONArray()
         readableDatabase.rawQuery(
             "SELECT id,name,company,phone,notes,created_at FROM customers ORDER BY id", null
@@ -174,16 +344,43 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
                 .put("transcript", cursor.getString(4)).put("summary", cursor.getString(5))
                 .put("created_at", cursor.getLong(6)))
         }
-        return result.put("customers", customers).put("meetings", meetings)
+        result.put("customers", customers).put("meetings", meetings)
+        listOf("issues", "followup_tasks", "opportunities", "issue_citations").forEach { table ->
+            val items = JSONArray()
+            readableDatabase.rawQuery("SELECT * FROM $table ORDER BY id", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val item = JSONObject()
+                    for (column in 0 until cursor.columnCount) {
+                        val key = cursor.getColumnName(column)
+                        val value: Any = when {
+                            cursor.isNull(column) -> JSONObject.NULL
+                            cursor.getType(column) == android.database.Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(column)
+                            else -> cursor.getString(column)
+                        }
+                        item.put(key, if (key == "source_audio" && value is String)
+                            java.io.File(value).name else value)
+                    }
+                    items.put(item)
+                }
+            }
+            result.put(table, items)
+        }
+        return result
     }
 
     /** Merge validated backup data; existing rows are never deleted or changed. */
     fun importJson(data: JSONObject, audioPaths: Map<String, String>): Pair<Int, Int> {
-        require(data.getInt("version") == 1) { "不支持此备份版本" }
+        val version = data.getInt("version")
+        require(version in 1..3) { "不支持此备份版本" }
         val customers = data.getJSONArray("customers")
         val meetings = data.getJSONArray("meetings")
+        val issues = if (version >= 2) data.getJSONArray("issues") else JSONArray()
+        val tasks = if (version >= 2) data.getJSONArray("followup_tasks") else JSONArray()
+        val opportunities = if (version >= 2) data.getJSONArray("opportunities") else JSONArray()
+        val citations = if (version >= 3) data.getJSONArray("issue_citations") else JSONArray()
         val db = writableDatabase
         val idMap = mutableMapOf<Long, Long>()
+        val issueMap = mutableMapOf<Long, Long>()
         db.beginTransaction()
         try {
             for (i in 0 until customers.length()) {
@@ -212,6 +409,63 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
                     put("created_at", item.getLong("created_at"))
                 }
                 db.insertOrThrow("meetings", null, values)
+            }
+            for (i in 0 until issues.length()) {
+                val item = issues.getJSONObject(i)
+                val audioName = if (item.isNull("source_audio")) null else item.getString("source_audio")
+                val values = ContentValues().apply {
+                    put("customer_id", idMap[item.getLong("customer_id")]
+                        ?: error("备份中缺少痛点关联客户"))
+                    put("quote", item.getString("quote"))
+                    put("description", item.getString("description"))
+                    put("missing_info", item.getString("missing_info"))
+                    if (audioName == null) putNull("source_audio")
+                    else put("source_audio", audioPaths[audioName]
+                        ?: error("备份中缺少痛点关联录音：$audioName"))
+                    put("status", item.getString("status"))
+                    put("created_at", item.getLong("created_at"))
+                }
+                issueMap[item.getLong("id")] = db.insertOrThrow("issues", null, values)
+            }
+            for (i in 0 until tasks.length()) {
+                val item = tasks.getJSONObject(i)
+                val values = ContentValues().apply {
+                    put("issue_id", issueMap[item.getLong("issue_id")]
+                        ?: error("备份中缺少待办关联痛点"))
+                    put("action", item.getString("action"))
+                    put("owner", item.getString("owner"))
+                    put("due_date", item.getString("due_date"))
+                    put("status", item.getString("status"))
+                    put("result", item.getString("result"))
+                    put("created_at", item.getLong("created_at"))
+                }
+                db.insertOrThrow("followup_tasks", null, values)
+            }
+            for (i in 0 until opportunities.length()) {
+                val item = opportunities.getJSONObject(i)
+                val values = ContentValues().apply {
+                    put("customer_id", idMap[item.getLong("customer_id")]
+                        ?: error("备份中缺少机会关联客户"))
+                    put("goal", item.getString("goal"))
+                    put("current_state", item.getString("current_state"))
+                    put("missing_data", item.getString("missing_data"))
+                    put("pilot", item.getString("pilot"))
+                    put("status", item.getString("status"))
+                    put("created_at", item.getLong("created_at"))
+                }
+                db.insertOrThrow("opportunities", null, values)
+            }
+            for (i in 0 until citations.length()) {
+                val item = citations.getJSONObject(i)
+                db.insertOrThrow("issue_citations", null, ContentValues().apply {
+                    put("issue_id", issueMap[item.getLong("issue_id")]
+                        ?: error("备份中缺少引用关联痛点"))
+                    put("manual_name", item.getString("manual_name"))
+                    put("version", item.getString("version"))
+                    put("page_number", item.getInt("page_number"))
+                    put("excerpt", item.getString("excerpt"))
+                    put("created_at", item.getLong("created_at"))
+                })
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }

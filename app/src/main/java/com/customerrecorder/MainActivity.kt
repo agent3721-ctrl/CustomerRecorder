@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
             val files by fileState
             var player by remember { mutableStateOf<MediaPlayer?>(null) }
             val database = remember { CustomerDatabase(applicationContext) }
+            val knowledgeDatabase = remember { KnowledgeDatabase(applicationContext) }
             var customers by remember { mutableStateOf(database.listCustomers()) }
             var customerName by remember { mutableStateOf("") }
             var customerCompany by remember { mutableStateOf("") }
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
             var keyStatus by remember { mutableStateOf<String?>(null) }
             var generating by remember { mutableStateOf(false) }
             var localProgress by remember { mutableStateOf("") }
+            var followupDraft by remember { mutableStateOf<FollowupDraft?>(null) }
             var currentTab by remember { mutableIntStateOf(0) }
             val accent = Color(0xFF146B66)
             MaterialTheme(
@@ -209,11 +211,11 @@ class MainActivity : ComponentActivity() {
                     },
                     bottomBar = {
                         NavigationBar(containerColor = Color.White) {
-                            listOf("录音", "纪要", "客户").forEachIndexed { index, label ->
+                            listOf("录音", "纪要", "客户", "跟进", "资料").forEachIndexed { index, label ->
                                 NavigationBarItem(
                                     selected = currentTab == index,
                                     onClick = { currentTab = index },
-                                    icon = { Text(listOf("录", "记", "客")[index]) },
+                                    icon = { Text(listOf("录", "记", "客", "办", "书")[index]) },
                                     label = { Text(label) }
                                 )
                             }
@@ -278,6 +280,7 @@ class MainActivity : ComponentActivity() {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     TextButton(onClick = {
                                         selectedFile = file
+                                        followupDraft = null
                                         val meeting = database.meetingForAudio(file.absolutePath)
                                         meetingTitle = meeting?.title ?: "纪要_" +
                                             java.text.SimpleDateFormat("yyyy-MM-dd_HH:mm", java.util.Locale.CHINA)
@@ -407,23 +410,6 @@ class MainActivity : ComponentActivity() {
                             Text("不上传录音。当前为轻量中文模型，英文和产品型号可能识别不准。",
                                 style = MaterialTheme.typography.bodySmall)
                             Spacer(Modifier.height(8.dp))
-                            Button(
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !generating && bailianKey.isNotBlank(),
-                                onClick = {
-                                    generating = true
-                                    meetingError = "正在上传录音并转写，请保持网络连接"
-                                    val key = bailianKey
-                                    Thread {
-                                        val result = runCatching { BailianClient.transcribe(key, file) }
-                                        runOnUiThread {
-                                            result.onSuccess { transcript = it; meetingError = "转写完成，请检查文本后生成或保存纪要" }
-                                                .onFailure { meetingError = it.message ?: "转写失败" }
-                                            generating = false
-                                        }
-                                    }.start()
-                                }
-                            ) { Text("上传此录音并开始云端转写") }
                             if (transcript.isNotBlank() && bailianKey.isBlank())
                                 Text("输入百炼 API Key 后可生成 AI 纪要。")
                             Spacer(Modifier.height(8.dp))
@@ -445,6 +431,31 @@ class MainActivity : ComponentActivity() {
                                     }.start()
                                 }
                             ) { Text("发送转写文本并生成 AI 纪要") }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !generating && transcript.isNotBlank() &&
+                                    bailianKey.isNotBlank() && selectedCustomerId != null,
+                                onClick = {
+                                    generating = true
+                                    meetingError = "正在从转写文本提取跟进草稿；只发送文字到百炼"
+                                    Thread {
+                                        val result = runCatching {
+                                            BailianClient.extractFollowup(bailianKey, transcript)
+                                        }
+                                        runOnUiThread {
+                                            result.onSuccess {
+                                                followupDraft = it
+                                                currentTab = 3
+                                                meetingError = "请核对草稿后再保存"
+                                            }.onFailure { meetingError = it.message ?: "提取失败" }
+                                            generating = false
+                                        }
+                                    }.start()
+                                }
+                            ) { Text("发送文字到百炼并提取跟进草稿") }
+                            Text("先关联客户并校对转写文字。AI 草稿不会自动写入客户档案。",
+                                style = MaterialTheme.typography.bodySmall)
                             Spacer(Modifier.height(10.dp))
                             Button(modifier = Modifier.fillMaxWidth(), onClick = {
                                 try {
@@ -510,9 +521,24 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.titleMedium)
                                     if (customer.phone.isNotBlank()) Text(customer.phone)
                                     if (customer.notes.isNotBlank()) Text(customer.notes)
+                                    TextButton(onClick = {
+                                        selectedCustomerId = customer.id
+                                        followupDraft = null
+                                        currentTab = 3
+                                    }) { Text("查看跟进") }
                                 }
                             }
                         }
+                        }
+                        if (currentTab == 3) {
+                            FollowupScreen(database, customers, selectedCustomerId,
+                                followupDraft, if (followupDraft != null) selectedFile?.absolutePath else null,
+                                clearDraft = { followupDraft = null },
+                                onCustomerSelected = { selectedCustomerId = it })
+                        }
+                        if (currentTab == 4) {
+                            KnowledgeScreen(this@MainActivity, knowledgeDatabase,
+                                database, selectedCustomerId)
                         }
                     }
                 }
