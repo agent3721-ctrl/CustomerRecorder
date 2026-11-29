@@ -12,7 +12,6 @@ import java.io.File
 class RecordingService : Service() {
     companion object {
         const val CHANGED = "com.customerrecorder.RECORDING_CHANGED"
-        const val STATUS_PERMISSION = "com.customerrecorder.RECORDING_STATUS"
         @Volatile var startedAt = 0L
             private set
     }
@@ -95,8 +94,13 @@ class RecordingService : Service() {
         }
         val file = pendingFile
         if (file != null) {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.CHINA)
+                .format(java.util.Date(file.lastModified()))
+            var destination = File(file.parentFile, "录音_$stamp.m4a")
+            var suffix = 2
+            while (destination.exists()) destination = File(file.parentFile, "录音_${stamp}_${suffix++}.m4a")
             val saved = completed && file.length() > 0 &&
-                file.renameTo(File(file.parentFile, file.name.removeSuffix(".part") + ".m4a"))
+                file.renameTo(destination)
             if (!saved) file.delete()
         }
         pendingFile = null
@@ -112,7 +116,7 @@ class RecordingService : Service() {
     }
 
     private fun publish() {
-        sendBroadcast(Intent(CHANGED).setPackage(packageName), STATUS_PERMISSION)
+        sendBroadcast(Intent(CHANGED).setPackage(packageName), "$packageName.RECORDING_STATUS")
     }
 
     override fun onDestroy() {

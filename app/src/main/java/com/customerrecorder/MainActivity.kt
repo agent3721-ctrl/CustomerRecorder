@@ -11,6 +11,7 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("UnspecifiedRegisterReceiverFlag")
     private fun registerLegacyReceiver() {
         registerReceiver(recordingReceiver, IntentFilter(RecordingService.CHANGED),
-            RecordingService.STATUS_PERMISSION, null)
+            "$packageName.RECORDING_STATUS", null)
     }
 
     override fun onStop() {
@@ -87,13 +88,58 @@ class MainActivity : ComponentActivity() {
             var customerPhone by remember { mutableStateOf("") }
             var customerNotes by remember { mutableStateOf("") }
             var customerError by remember { mutableStateOf<String?>(null) }
+            var backupBusy by remember { mutableStateOf(false) }
+            var backupStatus by remember { mutableStateOf<String?>(null) }
+            val exportBackup = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/zip")
+            ) { uri ->
+                if (uri != null) {
+                    backupBusy = true
+                    backupStatus = "正在导出客户资料和录音"
+                    Thread {
+                        val result = runCatching { BackupManager.export(applicationContext, uri) }
+                        runOnUiThread {
+                            backupStatus = result.fold(
+                                { "已导出 ${it.first} 位客户、${it.second} 段录音" },
+                                { "导出失败：${it.message ?: "未知错误"}" })
+                            backupBusy = false
+                        }
+                    }.start()
+                }
+            }
+            val importBackup = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    backupBusy = true
+                    backupStatus = "正在校验并恢复备份"
+                    Thread {
+                        val result = runCatching { BackupManager.import(applicationContext, uri) }
+                        runOnUiThread {
+                            backupStatus = result.fold(
+                                { "已导入 ${it.first} 位客户、${it.second} 条纪要、${it.third} 段录音；原有记录未覆盖" },
+                                { "恢复失败：${it.message ?: "未知错误"}" })
+                            if (result.isSuccess) {
+                                customers = database.listCustomers()
+                                fileState.value = recordings()
+                            }
+                            backupBusy = false
+                        }
+                    }.start()
+                }
+            }
             var selectedFile by remember { mutableStateOf<File?>(null) }
+            var renameTarget by remember { mutableStateOf<File?>(null) }
+            var renameText by remember { mutableStateOf("") }
+            var deleteTarget by remember { mutableStateOf<File?>(null) }
+            var recordingActionError by remember { mutableStateOf<String?>(null) }
             var meetingTitle by remember { mutableStateOf("") }
             var transcript by remember { mutableStateOf("") }
             var summary by remember { mutableStateOf("") }
             var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
             var meetingError by remember { mutableStateOf<String?>(null) }
-            var bailianKey by remember { mutableStateOf("") }
+            var bailianKey by remember { mutableStateOf(SecretStore.load(applicationContext)) }
+            var keyStatus by remember { mutableStateOf<String?>(null) }
             var generating by remember { mutableStateOf(false) }
             var localProgress by remember { mutableStateOf("") }
             var currentTab by remember { mutableIntStateOf(0) }
@@ -108,6 +154,47 @@ class MainActivity : ComponentActivity() {
                     onSurface = Color(0xFF172A28)
                 )
             ) {
+                renameTarget?.let { target ->
+                    AlertDialog(
+                        onDismissRequest = { renameTarget = null },
+                        title = { Text("重命名录音") },
+                        text = { OutlinedTextField(value = renameText,
+                            onValueChange = { renameText = it }, label = { Text("录音名称") },
+                            singleLine = true) },
+                        confirmButton = { TextButton(onClick = {
+                            runCatching { database.renameRecording(target, renameText) }
+                                .onSuccess { renamed ->
+                                    if (selectedFile?.absolutePath == target.absolutePath) selectedFile = renamed
+                                    fileState.value = recordings()
+                                    recordingActionError = null
+                                    renameTarget = null
+                                }.onFailure { recordingActionError = it.message ?: "重命名失败" }
+                        }) { Text("保存") } },
+                        dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("取消") } }
+                    )
+                }
+                deleteTarget?.let { target ->
+                    AlertDialog(
+                        onDismissRequest = { deleteTarget = null },
+                        title = { Text("删除这段录音？") },
+                        text = { Text("将同时删除这段录音关联的转写文本和纪要，无法撤销。") },
+                        confirmButton = { TextButton(onClick = {
+                            runCatching {
+                                player?.release()
+                                player = null
+                                database.deleteRecording(target)
+                            }.onSuccess {
+                                if (selectedFile?.absolutePath == target.absolutePath) {
+                                    selectedFile = null; transcript = ""; summary = ""
+                                }
+                                fileState.value = recordings()
+                                recordingActionError = null
+                                deleteTarget = null
+                            }.onFailure { recordingActionError = it.message ?: "删除失败" }
+                        }) { Text("删除") } },
+                        dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
+                    )
+                }
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
@@ -172,6 +259,7 @@ class MainActivity : ComponentActivity() {
                             Text("还没有录音", color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 24.dp))
                         }
+                        recordingActionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         Column {
                             files.forEach { file ->
                                 Card(
@@ -179,23 +267,26 @@ class MainActivity : ComponentActivity() {
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color.White)
                                 ) {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                    Text(file.nameWithoutExtension,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1)
                                     Text(java.text.DateFormat.getDateTimeInstance(
                                         java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
                                     ).format(java.util.Date(file.lastModified())),
-                                        modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodyMedium)
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     TextButton(onClick = {
                                         selectedFile = file
                                         val meeting = database.meetingForAudio(file.absolutePath)
-                                        meetingTitle = meeting?.title ?: file.nameWithoutExtension
+                                        meetingTitle = meeting?.title ?: "纪要_" +
+                                            java.text.SimpleDateFormat("yyyy-MM-dd_HH:mm", java.util.Locale.CHINA)
+                                                .format(java.util.Date(file.lastModified()))
                                         transcript = meeting?.transcript.orEmpty()
                                         summary = meeting?.summary.orEmpty()
                                         selectedCustomerId = meeting?.customerId
                                         meetingError = null
                                         localProgress = ""
-                                        bailianKey = ""
                                         currentTab = 1
                                     }) { Text("纪要") }
                                     TextButton(onClick = {
@@ -215,6 +306,13 @@ class MainActivity : ComponentActivity() {
                                             player = null
                                         }
                                     }) { Text("播放") }
+                                    TextButton(onClick = {
+                                        renameTarget = file
+                                        renameText = file.nameWithoutExtension
+                                        recordingActionError = null
+                                    }) { Text("改名") }
+                                    TextButton(onClick = { deleteTarget = file }) { Text("删除") }
+                                    }
                                 }
                                 }
                             }
@@ -232,7 +330,7 @@ class MainActivity : ComponentActivity() {
                         }
                         selectedFile?.let { file ->
                             Spacer(Modifier.height(24.dp))
-                            Text("当前录音 · ${file.name}", style = MaterialTheme.typography.titleMedium,
+                            Text("当前录音 · ${file.nameWithoutExtension}", style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary)
                             OutlinedTextField(
                                 value = meetingTitle, onValueChange = { meetingTitle = it },
@@ -261,10 +359,23 @@ class MainActivity : ComponentActivity() {
                             )
                             OutlinedTextField(
                                 value = bailianKey, onValueChange = { bailianKey = it },
-                                label = { Text("百炼 API Key（仅本次使用）") },
+                                label = { Text("百炼 API Key") },
                                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Row {
+                                TextButton(onClick = {
+                                    runCatching { SecretStore.save(applicationContext, bailianKey) }
+                                        .onSuccess { keyStatus = "API Key 已加密保存在本机" }
+                                        .onFailure { keyStatus = it.message ?: "保存失败" }
+                                }) { Text("保存 / 修改 Key") }
+                                TextButton(onClick = {
+                                    SecretStore.delete(applicationContext)
+                                    bailianKey = ""
+                                    keyStatus = "已删除本机保存的 API Key"
+                                }) { Text("删除 Key") }
+                            }
+                            keyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             Spacer(Modifier.height(12.dp))
                             Button(
                                 modifier = Modifier.fillMaxWidth(),
@@ -311,9 +422,8 @@ class MainActivity : ComponentActivity() {
                                     }.start()
                                 }
                             ) { Text("上传此录音并开始云端转写") }
-                            if (transcript.isNotBlank() && bailianKey.isBlank()) {
-                                Text("转写完成。输入百炼 API Key 后可生成 AI 纪要。")
-                            }
+                            if (transcript.isNotBlank() && bailianKey.isBlank())
+                                Text("输入百炼 API Key 后可生成 AI 纪要。")
                             Spacer(Modifier.height(8.dp))
                             Button(
                                 modifier = Modifier.fillMaxWidth(),
@@ -329,7 +439,6 @@ class MainActivity : ComponentActivity() {
                                             result.onSuccess { summary = it; meetingError = "请检查并保存纪要" }
                                                 .onFailure { meetingError = it.message ?: "生成失败" }
                                             generating = false
-                                            bailianKey = ""
                                         }
                                     }.start()
                                 }
@@ -355,6 +464,23 @@ class MainActivity : ComponentActivity() {
                             fontWeight = FontWeight.Bold)
                         Text("仅保存在这台设备", style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(14.dp))
+                        Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("数据备份", style = MaterialTheme.typography.titleMedium)
+                                Text("手动保存客户、纪要和录音到 ZIP 文件；文件由你保管，包含客户隐私。",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Row {
+                                    TextButton(enabled = !backupBusy, onClick = {
+                                        exportBackup.launch("CustomerRecorder-backup-${System.currentTimeMillis()}.zip")
+                                    }) { Text("导出备份") }
+                                    TextButton(enabled = !backupBusy, onClick = {
+                                        importBackup.launch(arrayOf("application/zip", "application/octet-stream"))
+                                    }) { Text("导入恢复") }
+                                }
+                                backupStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
                         Spacer(Modifier.height(18.dp))
                         OutlinedTextField(value = customerName, onValueChange = { customerName = it }, label = { Text("客户姓名 *") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = customerCompany, onValueChange = { customerCompany = it }, label = { Text("公司") }, modifier = Modifier.fillMaxWidth())

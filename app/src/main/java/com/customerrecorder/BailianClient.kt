@@ -126,7 +126,9 @@ internal object BailianClient {
         require(transcript.isNotBlank()) { "请先填写转写文本" }
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content",
-                "你是工业自动化客户会议纪要助手。只依据给定文本整理需求、已确认事项、待办和待确认问题。不得编造客户承诺或技术参数。"))
+                "你是会议记录整理助手。对任何主题的录音转写都要忠实整理，不能因为内容与工业自动化、PLC或数字化无关而拒绝。" +
+                "请用简洁中文输出：主要内容、已确认事项、待办、待确认问题。没有的项目写‘未提及’。" +
+                "仅在原文实际提到时，额外整理设备、型号、工艺或数字化机会。不得编造客户承诺、日期或技术参数。"))
             .put(JSONObject().put("role", "user").put("content", transcript.take(24000)))
         val body = JSONObject()
             .put("model", "qwen-plus")
