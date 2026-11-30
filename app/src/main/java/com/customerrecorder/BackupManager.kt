@@ -5,6 +5,8 @@ import android.net.Uri
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.security.MessageDigest
+import java.security.DigestInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -52,8 +54,9 @@ object BackupManager {
             var json: JSONObject? = null
             var total = 0L
             var count = 0
+            val digest = MessageDigest.getInstance("SHA-256")
             val stream = context.contentResolver.openInputStream(uri) ?: error("无法读取备份文件")
-            ZipInputStream(stream.buffered()).use { zip ->
+            ZipInputStream(DigestInputStream(stream.buffered(), digest)).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (entry.isDirectory) continue
@@ -87,7 +90,10 @@ object BackupManager {
                 }
             }
             val data = json ?: error("备份缺少数据索引")
-            require(data.getInt("version") in 1..3) { "不支持此备份版本" }
+            val backupId = digest.digest().joinToString("") { "%02x".format(it) }
+            val imports = context.getSharedPreferences("restored_backups", Context.MODE_PRIVATE)
+            if (imports.getBoolean(backupId, false)) return Triple(0, 0, 0)
+            require(data.getInt("version") in 1..4) { "不支持此备份版本" }
             val meetings = data.getJSONArray("meetings")
             for (i in 0 until meetings.length()) {
                 val item = meetings.getJSONObject(i)
@@ -105,18 +111,43 @@ object BackupManager {
             val targetDir = File(context.filesDir, "recordings")
             check(targetDir.isDirectory || targetDir.mkdirs()) { "无法创建录音目录" }
             val importedPaths = mutableMapOf<String, String>()
+            val createdPaths = mutableListOf<File>()
             try {
                 files.forEach { (name, source) ->
-                    val target = File(targetDir, "restored_${UUID.randomUUID()}_$name")
-                    source.copyTo(target)
+                    var clean = name
+                    val oldPrefix = Regex("^restored_[0-9a-fA-F-]{36}_")
+                    while (oldPrefix.containsMatchIn(clean)) clean = clean.replaceFirst(oldPrefix, "")
+                    val stem = clean.removeSuffix(".m4a")
+                    var target = File(targetDir, clean)
+                    var suffix = 2
+                    while (target.exists()) {
+                        if (target.length() == source.length() && sameFile(target, source)) break
+                        target = File(targetDir, "$stem ($suffix).m4a")
+                        suffix++
+                    }
+                    if (!target.exists()) { source.copyTo(target); createdPaths.add(target) }
                     importedPaths[name] = target.absolutePath
                 }
                 val (customerCount, meetingCount) = CustomerDatabase(context).importJson(data, importedPaths)
+                imports.edit().putBoolean(backupId, true).apply()
                 return Triple(customerCount, meetingCount, files.size)
             } catch (error: Exception) {
-                importedPaths.values.forEach { File(it).delete() }
+                createdPaths.forEach { it.delete() }
                 throw error
             }
         } finally { staging.deleteRecursively() }
+    }
+
+    private fun sameFile(first: File, second: File): Boolean {
+        first.inputStream().buffered().use { a -> second.inputStream().buffered().use { b ->
+            val left = ByteArray(8192)
+            val right = ByteArray(8192)
+            while (true) {
+                val count = a.read(left)
+                if (count != b.read(right)) return false
+                if (count < 0) return true
+                for (index in 0 until count) if (left[index] != right[index]) return false
+            }
+        } }
     }
 }

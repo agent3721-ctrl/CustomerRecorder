@@ -3,6 +3,7 @@ package com.customerrecorder
 import android.app.*
 import android.content.Intent
 import android.media.MediaRecorder
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -15,6 +16,10 @@ class RecordingService : Service() {
         @Volatile var startedAt = 0L
             private set
         @Volatile var paused = false
+            private set
+        @Volatile var lastError: String? = null
+            private set
+        @Volatile var lastSavedInfo: String? = null
             private set
     }
 
@@ -39,6 +44,8 @@ class RecordingService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("recording", "会议录音", NotificationManager.IMPORTANCE_LOW))
         try {
+            lastError = null
+            lastSavedInfo = null
             startForeground(1, notification())
             val directory = File(filesDir, "recordings")
             check(directory.isDirectory || directory.mkdirs()) { "无法创建录音目录" }
@@ -62,6 +69,7 @@ class RecordingService : Service() {
             publish()
         } catch (error: Exception) {
             android.util.Log.e("CustomerRecorder", "Recording could not start", error)
+            lastError = "录音启动失败：${error.message ?: "请检查麦克风权限"}"
             release()
             pendingFile?.delete()
             pendingFile = null
@@ -79,18 +87,12 @@ class RecordingService : Service() {
             this, 1, Intent(this, RecordingService::class.java).setAction("STOP"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val toggle = PendingIntent.getService(
-            this, 2, Intent(this, RecordingService::class.java)
-                .setAction(if (paused) "RESUME" else "PAUSE"),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
         return Notification.Builder(this, "recording")
-            .setContentTitle(if (paused) "录音已暂停" else "正在录制会议")
+            .setContentTitle("正在录制会议")
             .setContentText("录音保存在本机")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, if (paused) "继续录音" else "暂停录音", toggle).build())
             .addAction(Notification.Action.Builder(null, "停止并保存", stop).build())
             .build()
     }
@@ -103,6 +105,8 @@ class RecordingService : Service() {
             publish()
         } catch (error: RuntimeException) {
             android.util.Log.e("CustomerRecorder", "Recording could not pause", error)
+            lastError = "暂停失败：${error.message ?: "录音设备异常"}"
+            publish()
         }
     }
 
@@ -114,6 +118,8 @@ class RecordingService : Service() {
             publish()
         } catch (error: RuntimeException) {
             android.util.Log.e("CustomerRecorder", "Recording could not resume", error)
+            lastError = "继续录音失败：${error.message ?: "录音设备异常"}"
+            publish()
         }
     }
 
@@ -125,6 +131,7 @@ class RecordingService : Service() {
             completed = true
         } catch (error: RuntimeException) {
             android.util.Log.e("CustomerRecorder", "Recording could not finish", error)
+            lastError = "录音保存失败：${error.message ?: "录音文件无效"}"
         } finally {
             release()
         }
@@ -137,7 +144,20 @@ class RecordingService : Service() {
             while (destination.exists()) destination = File(file.parentFile, "录音_${stamp}_${suffix++}.m4a")
             val saved = completed && file.length() > 0 &&
                 file.renameTo(destination)
-            if (!saved) file.delete()
+            if (saved) {
+                val duration = runCatching {
+                    val metadata = MediaMetadataRetriever()
+                    try {
+                        metadata.setDataSource(destination.absolutePath)
+                        metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                    } finally { metadata.release() }
+                }.getOrNull()
+                lastSavedInfo = "${destination.nameWithoutExtension} · ${duration?.div(1000) ?: 0} 秒 · ${destination.length() / 1024} KB"
+                if (duration == null || duration <= 0) lastError = "录音文件已保存，但音轨时长无效，请勿用于重要会议"
+            } else {
+                lastError = lastError ?: "录音保存失败，未生成可用文件"
+                file.delete()
+            }
         }
         pendingFile = null
         startedAt = 0
@@ -153,7 +173,6 @@ class RecordingService : Service() {
     }
 
     private fun publish() {
-        if (recorder != null) getSystemService(NotificationManager::class.java).notify(1, notification())
         sendBroadcast(Intent(CHANGED).setPackage(packageName), "$packageName.RECORDING_STATUS")
     }
 

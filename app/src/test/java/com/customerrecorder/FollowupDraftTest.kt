@@ -10,14 +10,20 @@ class FollowupDraftTest {
     @Test fun meetingDraftKeepsSummaryAndOnlyTranscriptBackedFollowup() {
         val source = "电机扭矩不够，请帮我查型号。"
         val raw = """{"summary":"客户反映电机扭矩不足。待办：查型号。",
-            "followup":{"quote":"电机扭矩不够","description":"扭矩不足",
+            "followups":[{"quote":"电机扭矩不够","description":"扭矩不足",
             "missingInfo":"型号","action":"核对型号","opportunityGoal":"",
-            "currentState":"","missingData":"","pilot":""}}"""
+            "currentState":"","missingData":"","pilot":"","owner":"我","dueDate":""},
+            {"quote":"请帮我查型号","description":"客户请求核对型号",
+            "missingInfo":"铭牌","action":"索取铭牌","opportunityGoal":"",
+            "currentState":"","missingData":"","pilot":""}]}"""
         val meeting = BailianClient.parseMeetingDraft(raw, source)
         assertTrue(meeting.summary.contains("查型号"))
-        assertEquals("核对型号", meeting.followup?.action)
-        assertNull(BailianClient.parseMeetingDraft(
-            raw.replace("电机扭矩不够\"", "已同意采购\""), source).followup)
+        assertEquals(2, meeting.followups.size)
+        assertEquals("核对型号", meeting.followups.first().action)
+        assertEquals("索取铭牌", meeting.followups.last().action)
+        assertEquals("我", meeting.followups.first().owner)
+        assertTrue(BailianClient.parseMeetingDraft(
+            raw.replace("电机扭矩不够\"", "已同意采购\""), source).followups.first().quote.isBlank())
     }
 
     @Test fun keepsExactCustomerQuoteAndLeavesUnsupportedClaimsForReview() {

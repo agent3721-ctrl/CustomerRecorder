@@ -31,6 +31,10 @@ class BackupRoundTripTest {
 
         val restored = BackupManager.import(context, Uri.fromFile(backup))
         assertEquals(Triple(1, 1, 1), restored)
+        assertEquals(Triple(0, 0, 0), BackupManager.import(context, Uri.fromFile(backup)))
+        assertTrue(File(context.filesDir, "recordings/录音_测试.m4a").exists())
+        assertFalse(File(context.filesDir, "recordings").listFiles().orEmpty()
+            .any { it.name.startsWith("restored_") })
         val customers = database.listCustomers().filter { it.name == "测试客户" }
         assertEquals(2, customers.size)
         val copied = customers.first { it.id != customerId }

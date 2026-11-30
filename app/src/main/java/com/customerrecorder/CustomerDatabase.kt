@@ -21,14 +21,26 @@ data class Customer(
     val name: String,
     val company: String,
     val phone: String,
-    val notes: String
+    val notes: String,
+    val officeAddress: String = "",
+    val siteAddress: String = "",
+    val department: String = "",
+    val title: String = "",
+    val email: String = "",
+    val wechat: String = ""
 )
+
+data class Contact(val id: Long, val customerId: Long, val name: String,
+    val title: String, val phone: String, val email: String, val wechat: String)
 
 data class Issue(val id: Long, val customerId: Long, val quote: String,
     val description: String, val missingInfo: String, val sourceAudio: String?, val status: String)
 
 data class FollowupTask(val id: Long, val issueId: Long, val action: String,
     val owner: String, val dueDate: String, val status: String, val result: String)
+
+data class ReviewedTask(val quote: String, val description: String, val missingInfo: String,
+    val action: String, val owner: String, val dueDate: String)
 
 data class Opportunity(val id: Long, val customerId: Long, val goal: String,
     val currentState: String, val missingData: String, val pilot: String, val status: String)
@@ -37,7 +49,7 @@ data class IssueCitation(val id: Long, val issueId: Long, val manualName: String
     val version: String, val page: Int, val excerpt: String)
 
 /** Local-only customer database. No network permission or remote sync is required. */
-class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_recorder.db", null, 3) {
+class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_recorder.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE customers (
@@ -46,6 +58,12 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
                 company TEXT NOT NULL DEFAULT '',
                 phone TEXT NOT NULL DEFAULT '',
                 notes TEXT NOT NULL DEFAULT '',
+                office_address TEXT NOT NULL DEFAULT '',
+                site_address TEXT NOT NULL DEFAULT '',
+                department TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                wechat TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL
             )"""
         )
@@ -63,11 +81,29 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
         db.execSQL("CREATE INDEX idx_meetings_customer ON meetings(customer_id)")
         createFollowupTables(db)
         createCitationTable(db)
+        createContactsTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createFollowupTables(db)
         if (oldVersion < 3) createCitationTable(db)
+        if (oldVersion < 4) {
+            listOf("office_address", "site_address", "department", "title", "email", "wechat")
+                .forEach { db.execSQL("ALTER TABLE customers ADD COLUMN $it TEXT NOT NULL DEFAULT ''") }
+            createContactsTable(db)
+            db.execSQL("UPDATE customers SET company=name WHERE TRIM(company)=''")
+            db.execSQL("INSERT INTO contacts (customer_id,name,title,phone,email,wechat,created_at) " +
+                "SELECT id,name,'',phone,'','',created_at FROM customers WHERE TRIM(name)!=''")
+        }
+    }
+
+    private fun createContactsTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS contacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL,
+            name TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+            wechat TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_contacts_customer ON contacts(customer_id)")
     }
 
     private fun createCitationTable(db: SQLiteDatabase) {
@@ -97,29 +133,78 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_opportunities_customer ON opportunities(customer_id)")
     }
 
-    fun addCustomer(name: String, company: String, phone: String, notes: String): Long {
-        require(name.isNotBlank()) { "客户姓名不能为空" }
+    fun addCustomer(name: String, company: String, phone: String, notes: String,
+        officeAddress: String = "", siteAddress: String = "", department: String = "",
+        title: String = "", email: String = "", wechat: String = ""): Long {
+        require(company.isNotBlank() || name.isNotBlank()) { "请填写公司名称" }
         val values = ContentValues().apply {
             put("name", name.trim())
-            put("company", company.trim())
+            put("company", company.ifBlank { name }.trim())
             put("phone", phone.trim())
             put("notes", notes.trim())
+            put("office_address", officeAddress.trim())
+            put("site_address", siteAddress.trim())
+            put("department", department.trim())
+            put("title", title.trim())
+            put("email", email.trim())
+            put("wechat", wechat.trim())
             put("created_at", System.currentTimeMillis())
         }
-        return writableDatabase.insertOrThrow("customers", null, values)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val customerId = db.insertOrThrow("customers", null, values)
+            if (name.isNotBlank()) addContact(customerId, name, title, phone, email, wechat)
+            db.setTransactionSuccessful()
+            return customerId
+        } finally { db.endTransaction() }
+    }
+
+    fun addContact(customerId: Long, name: String, title: String, phone: String,
+        email: String, wechat: String): Long {
+        require(name.isNotBlank()) { "请填写联系人姓名" }
+        return writableDatabase.insertOrThrow("contacts", null, ContentValues().apply {
+            put("customer_id", customerId); put("name", name.trim())
+            put("title", title.trim()); put("phone", phone.trim())
+            put("email", email.trim()); put("wechat", wechat.trim())
+            put("created_at", System.currentTimeMillis())
+        })
+    }
+
+    fun updateCompany(id: Long, company: String, officeAddress: String,
+        siteAddress: String, notes: String) {
+        require(company.isNotBlank()) { "请填写公司名称" }
+        val count = writableDatabase.update("customers", ContentValues().apply {
+            put("company", company.trim()); put("office_address", officeAddress.trim())
+            put("site_address", siteAddress.trim()); put("notes", notes.trim())
+        }, "id=?", arrayOf(id.toString()))
+        check(count == 1) { "公司档案不存在" }
+    }
+
+    fun listContacts(customerId: Long): List<Contact> = buildList {
+        readableDatabase.rawQuery(
+            "SELECT id,customer_id,name,title,phone,email,wechat FROM contacts WHERE customer_id=? ORDER BY id",
+            arrayOf(customerId.toString())).use { cursor ->
+            while (cursor.moveToNext()) add(Contact(cursor.getLong(0), cursor.getLong(1),
+                cursor.getString(2), cursor.getString(3), cursor.getString(4),
+                cursor.getString(5), cursor.getString(6)))
+        }
     }
 
     fun listCustomers(): List<Customer> {
         val customers = mutableListOf<Customer>()
         readableDatabase.query(
-            "customers", arrayOf("id", "name", "company", "phone", "notes"),
+            "customers", arrayOf("id", "name", "company", "phone", "notes",
+                "office_address", "site_address", "department", "title", "email", "wechat"),
             null, null, null, null, "created_at DESC"
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 customers.add(
                     Customer(
                         cursor.getLong(0), cursor.getString(1),
-                        cursor.getString(2), cursor.getString(3), cursor.getString(4)
+                        cursor.getString(2), cursor.getString(3), cursor.getString(4),
+                        cursor.getString(5), cursor.getString(6), cursor.getString(7),
+                        cursor.getString(8), cursor.getString(9), cursor.getString(10)
                     )
                 )
             }
@@ -272,6 +357,28 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
         } finally { db.endTransaction() }
     }
 
+    fun saveReviewedTasks(customerId: Long, sourceAudio: String?, tasks: List<ReviewedTask>): Int {
+        require(tasks.isNotEmpty()) { "请先选择待办" }
+        tasks.forEach { task ->
+            require(task.quote.isNotBlank() && task.description.isNotBlank() &&
+                task.action.isNotBlank() && task.owner.isNotBlank()) {
+                "请检查每条待办的客户原话、痛点、动作和负责人" }
+            if (task.dueDate.isNotBlank()) require(runCatching {
+                java.time.LocalDate.parse(task.dueDate.trim()) }.isSuccess) { "截止日请用 YYYY-MM-DD 格式" }
+        }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            tasks.forEach { task ->
+                val issue = addIssue(customerId, task.quote, task.description,
+                    task.missingInfo, sourceAudio)
+                addTask(issue, task.action, task.owner, task.dueDate)
+            }
+            db.setTransactionSuccessful()
+            return tasks.size
+        } finally { db.endTransaction() }
+    }
+
     fun listTasks(customerId: Long): List<FollowupTask> = buildList {
         readableDatabase.rawQuery(
             "SELECT t.id,t.issue_id,t.action,t.owner,t.due_date,t.status,t.result " +
@@ -321,15 +428,19 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
     }
 
     fun exportJson(): JSONObject {
-        val result = JSONObject().put("version", 3)
+        val result = JSONObject().put("version", 4)
         val customers = JSONArray()
         readableDatabase.rawQuery(
-            "SELECT id,name,company,phone,notes,created_at FROM customers ORDER BY id", null
+            "SELECT id,name,company,phone,notes,created_at,office_address,site_address," +
+                "department,title,email,wechat FROM customers ORDER BY id", null
         ).use { cursor ->
             while (cursor.moveToNext()) customers.put(JSONObject()
                 .put("id", cursor.getLong(0)).put("name", cursor.getString(1))
                 .put("company", cursor.getString(2)).put("phone", cursor.getString(3))
-                .put("notes", cursor.getString(4)).put("created_at", cursor.getLong(5)))
+                .put("notes", cursor.getString(4)).put("created_at", cursor.getLong(5))
+                .put("office_address", cursor.getString(6)).put("site_address", cursor.getString(7))
+                .put("department", cursor.getString(8)).put("title", cursor.getString(9))
+                .put("email", cursor.getString(10)).put("wechat", cursor.getString(11)))
         }
         val meetings = JSONArray()
         readableDatabase.rawQuery(
@@ -345,7 +456,7 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
                 .put("created_at", cursor.getLong(6)))
         }
         result.put("customers", customers).put("meetings", meetings)
-        listOf("issues", "followup_tasks", "opportunities", "issue_citations").forEach { table ->
+        listOf("issues", "followup_tasks", "opportunities", "issue_citations", "contacts").forEach { table ->
             val items = JSONArray()
             readableDatabase.rawQuery("SELECT * FROM $table ORDER BY id", null).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -371,13 +482,14 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
     /** Merge validated backup data; existing rows are never deleted or changed. */
     fun importJson(data: JSONObject, audioPaths: Map<String, String>): Pair<Int, Int> {
         val version = data.getInt("version")
-        require(version in 1..3) { "不支持此备份版本" }
+        require(version in 1..4) { "不支持此备份版本" }
         val customers = data.getJSONArray("customers")
         val meetings = data.getJSONArray("meetings")
         val issues = if (version >= 2) data.getJSONArray("issues") else JSONArray()
         val tasks = if (version >= 2) data.getJSONArray("followup_tasks") else JSONArray()
         val opportunities = if (version >= 2) data.getJSONArray("opportunities") else JSONArray()
         val citations = if (version >= 3) data.getJSONArray("issue_citations") else JSONArray()
+        val contacts = if (version >= 4) data.getJSONArray("contacts") else JSONArray()
         val db = writableDatabase
         val idMap = mutableMapOf<Long, Long>()
         val issueMap = mutableMapOf<Long, Long>()
@@ -387,12 +499,31 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
                 val item = customers.getJSONObject(i)
                 val values = ContentValues().apply {
                     put("name", item.getString("name"))
-                    put("company", item.getString("company"))
+                    put("company", item.getString("company").ifBlank { item.getString("name") })
                     put("phone", item.getString("phone"))
                     put("notes", item.getString("notes"))
+                    put("office_address", item.optString("office_address"))
+                    put("site_address", item.optString("site_address"))
+                    put("department", item.optString("department"))
+                    put("title", item.optString("title"))
+                    put("email", item.optString("email"))
+                    put("wechat", item.optString("wechat"))
                     put("created_at", item.getLong("created_at"))
                 }
-                idMap[item.getLong("id")] = db.insertOrThrow("customers", null, values)
+                val newId = db.insertOrThrow("customers", null, values)
+                idMap[item.getLong("id")] = newId
+                if (version < 4 && item.getString("name").isNotBlank())
+                    addContact(newId, item.getString("name"), "", item.getString("phone"), "", "")
+            }
+            for (i in 0 until contacts.length()) {
+                val item = contacts.getJSONObject(i)
+                db.insertOrThrow("contacts", null, ContentValues().apply {
+                    put("customer_id", idMap[item.getLong("customer_id")]
+                        ?: error("备份中缺少联系人关联公司"))
+                    put("name", item.getString("name")); put("title", item.getString("title"))
+                    put("phone", item.getString("phone")); put("email", item.getString("email"))
+                    put("wechat", item.getString("wechat")); put("created_at", item.getLong("created_at"))
+                })
             }
             for (i in 0 until meetings.length()) {
                 val item = meetings.getJSONObject(i)

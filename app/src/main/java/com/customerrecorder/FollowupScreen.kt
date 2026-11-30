@@ -10,21 +10,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 
 /** Customer facts are saved only after the user reviews and confirms these fields. */
+private data class DraftEditor(val selected: Boolean, val quote: String,
+    val description: String, val missingInfo: String, val action: String,
+    val owner: String, val dueDate: String)
+
 @Composable
 fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
-    initialCustomerId: Long?, draft: FollowupDraft?, sourceAudio: String?,
+    initialCustomerId: Long?, drafts: List<FollowupDraft>, sourceAudio: String?,
     clearDraft: () -> Unit, onCustomerSelected: (Long) -> Unit) {
     var customerId by remember(initialCustomerId) { mutableStateOf(initialCustomerId) }
-    var quote by remember(draft) { mutableStateOf(draft?.quote.orEmpty()) }
-    var description by remember(draft) { mutableStateOf(draft?.description.orEmpty()) }
-    var missingInfo by remember(draft) { mutableStateOf(draft?.missingInfo.orEmpty()) }
-    var action by remember(draft) { mutableStateOf(draft?.action.orEmpty()) }
-    var owner by remember(draft) { mutableStateOf("我") }
-    var dueDate by remember(draft) { mutableStateOf("") }
-    var goal by remember(draft) { mutableStateOf(draft?.opportunityGoal.orEmpty()) }
-    var currentState by remember(draft) { mutableStateOf(draft?.currentState.orEmpty()) }
-    var missingData by remember(draft) { mutableStateOf(draft?.missingData.orEmpty()) }
-    var pilot by remember(draft) { mutableStateOf(draft?.pilot.orEmpty()) }
+    var companySearch by remember { mutableStateOf("") }
+    var quote by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var missingInfo by remember { mutableStateOf("") }
+    var action by remember { mutableStateOf("") }
+    var owner by remember { mutableStateOf("我") }
+    var dueDate by remember { mutableStateOf("") }
+    val opportunityDraft = drafts.firstOrNull { it.opportunityGoal.isNotBlank() }
+    var goal by remember(drafts) { mutableStateOf(opportunityDraft?.opportunityGoal.orEmpty()) }
+    var currentState by remember(drafts) { mutableStateOf(opportunityDraft?.currentState.orEmpty()) }
+    var missingData by remember(drafts) { mutableStateOf(opportunityDraft?.missingData.orEmpty()) }
+    var pilot by remember(drafts) { mutableStateOf(opportunityDraft?.pilot.orEmpty()) }
+    var editors by remember(drafts) { mutableStateOf(drafts.map {
+        DraftEditor(it.quote.isNotBlank(), it.quote, it.description, it.missingInfo,
+            it.action, it.owner, it.dueDate)
+    }) }
     var message by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var finishingTask by remember { mutableStateOf<FollowupTask?>(null) }
@@ -47,8 +57,11 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     Text("客户跟进", style = MaterialTheme.typography.headlineSmall)
     Text("客户原话、待办和数字化机会由你确认后保存",
         style = MaterialTheme.typography.bodySmall)
+    OutlinedTextField(companySearch, { companySearch = it },
+        label = { Text("搜索公司") }, modifier = Modifier.fillMaxWidth())
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        customers.forEach { customer ->
+        customers.filter { companySearch.isBlank() || it.company.contains(companySearch, true) }
+            .forEach { customer ->
             FilterChip(selected = customerId == customer.id,
                 onClick = {
                     customerId = customer.id
@@ -56,7 +69,7 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
                     message = null
                     clearDraft()
                 },
-                label = { Text(customer.name) })
+                label = { Text(customer.company) })
             Spacer(Modifier.width(8.dp))
         }
     }
@@ -68,6 +81,51 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     val issues = remember(chosenId, refresh) { database.listIssues(chosenId) }
     val tasks = remember(chosenId, refresh) { database.listTasks(chosenId) }
     val opportunities = remember(chosenId, refresh) { database.listOpportunities(chosenId) }
+
+    if (editors.isNotEmpty()) {
+        Spacer(Modifier.height(14.dp))
+        Text("本次待办建议 · ${editors.size} 条", style = MaterialTheme.typography.titleLarge)
+        Text("逐条核对客户原话和 AI 建议，勾选后一次保存。未提及的负责人、日期保持空白。",
+            style = MaterialTheme.typography.bodySmall)
+        editors.forEachIndexed { index, item ->
+            Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(item.selected, { checked ->
+                            editors = editors.toMutableList().also { it[index] = item.copy(selected = checked) }
+                        })
+                        Text("待办 ${index + 1} · ${if (item.selected) "将保存" else "不保存"}")
+                    }
+                    fun update(value: DraftEditor) {
+                        editors = editors.toMutableList().also { it[index] = value }
+                    }
+                    OutlinedTextField(item.quote, { update(item.copy(quote = it)) },
+                        label = { Text("客户原话 *") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(item.description, { update(item.copy(description = it)) },
+                        label = { Text("观察到的痛点 / 来源 *") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(item.missingInfo, { update(item.copy(missingInfo = it)) },
+                        label = { Text("还需核实") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(item.action, { update(item.copy(action = it)) },
+                        label = { Text("下一步动作 *") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(item.owner, { update(item.copy(owner = it)) },
+                        label = { Text("负责人 *") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(item.dueDate, { update(item.copy(dueDate = it)) },
+                        label = { Text("截止日 YYYY-MM-DD") }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+        Button(onClick = {
+            val chosen = editors.filter { it.selected }.map {
+                ReviewedTask(it.quote, it.description, it.missingInfo, it.action, it.owner, it.dueDate)
+            }
+            runCatching { database.saveReviewedTasks(chosenId, sourceAudio, chosen) }
+                .onSuccess { count ->
+                    clearDraft(); refresh++; message = "$count 条待办已保存到当前公司"
+                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                }.onFailure { message = it.message ?: "保存失败" }
+        }, modifier = Modifier.fillMaxWidth()) { Text("确认并保存选中待办") }
+        message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+    }
 
     Card(Modifier.fillMaxWidth().padding(top = 12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {

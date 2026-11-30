@@ -18,6 +18,7 @@ fun KnowledgeScreen(activity: Activity, database: KnowledgeDatabase,
     var kind by remember { mutableStateOf("选型手册") }
     var version by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
+    var searchKind by remember { mutableStateOf<String?>(null) }
     var hits by remember { mutableStateOf<List<ManualHit>>(emptyList()) }
     var selectedHits by remember { mutableStateOf<Set<Pair<Long, Int>>>(emptySet()) }
     var analysis by remember { mutableStateOf<ManualAnalysis?>(null) }
@@ -111,6 +112,16 @@ fun KnowledgeScreen(activity: Activity, database: KnowledgeDatabase,
 
     Spacer(Modifier.height(20.dp))
     Text("查找手册", style = MaterialTheme.typography.titleLarge)
+    Text("资料类别", style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        FilterChip(selected = searchKind == null, onClick = { searchKind = null },
+            label = { Text("全部") })
+        database.listManuals().map { it.kind }.filter { it.isNotBlank() }.distinct().forEach { category ->
+            Spacer(Modifier.width(8.dp))
+            FilterChip(selected = searchKind == category,
+                onClick = { searchKind = category }, label = { Text(category) })
+        }
+    }
     val issues = remember(customerId) {
         if (customerId == null) emptyList() else customerDatabase.listIssues(customerId)
     }
@@ -131,8 +142,9 @@ fun KnowledgeScreen(activity: Activity, database: KnowledgeDatabase,
         busy = true
         message = "正在检索本机资料"
         val term = query
+        val category = searchKind
         Thread {
-            val result = runCatching { database.search(term) }
+            val result = runCatching { database.search(term, category) }
             activity.runOnUiThread {
                 result.onSuccess {
                     hits = it

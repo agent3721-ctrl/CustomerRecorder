@@ -27,6 +27,8 @@ class DatabaseMigrationTest {
 
         val upgraded = CustomerDatabase(context)
         assertEquals("原客户", upgraded.listCustomers().single().name)
+        assertEquals("原客户", upgraded.listCustomers().single().company)
+        assertEquals("原客户", upgraded.listContacts(1).single().name)
         assertEquals("旧纪要", upgraded.meetingForAudio("/tmp/old.m4a")?.summary)
         assertTrue(upgraded.listIssues(1).isEmpty())
         assertTrue(upgraded.listTasks(1).isEmpty())

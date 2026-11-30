@@ -104,12 +104,14 @@ class KnowledgeDatabase(private val context: Context) :
         }
     }
 
-    fun search(query: String): List<ManualHit> {
+    fun search(query: String, kind: String? = null): List<ManualHit> {
         val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.take(5)
         if (terms.isEmpty()) return emptyList()
-        val conditions = terms.joinToString(" AND ") { "p.text LIKE ? ESCAPE '\\'" }
-        val args = terms.map { "%" + it.replace("\\", "\\\\")
-            .replace("%", "\\%").replace("_", "\\_") + "%" }.toTypedArray()
+        val conditions = terms.joinToString(" AND ") { "p.text LIKE ? ESCAPE '\\'" } +
+            if (kind.isNullOrBlank()) "" else " AND d.kind=?"
+        val args = (terms.map { "%" + it.replace("\\", "\\\\")
+            .replace("%", "\\%").replace("_", "\\_") + "%" } +
+            if (kind.isNullOrBlank()) emptyList() else listOf(kind)).toTypedArray()
         return buildList {
             readableDatabase.rawQuery(
                 "SELECT d.id,d.name,d.version,p.page_number,p.text FROM pages p " +

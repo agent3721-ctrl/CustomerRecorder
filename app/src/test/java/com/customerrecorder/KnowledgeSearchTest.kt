@@ -20,6 +20,8 @@ class KnowledgeSearchTest {
         assertEquals(1, manual.pageCount)
         val hits = database.search("PLC 通信")
         assertEquals(1, hits.size)
+        assertTrue(database.search("PLC", "选型手册").isEmpty())
+        assertEquals(1, database.search("PLC", "编程手册").size)
         assertEquals(1, hits.first().page)
         assertEquals("V1", hits.first().version)
         assertTrue(database.pageText(manual.id, 1).contains("波特率"))

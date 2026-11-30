@@ -8,10 +8,10 @@ import java.net.URL
 data class FollowupDraft(
     val quote: String, val description: String, val missingInfo: String,
     val action: String, val opportunityGoal: String, val currentState: String,
-    val missingData: String, val pilot: String
+    val missingData: String, val pilot: String, val owner: String = "", val dueDate: String = ""
 )
 
-data class MeetingDraft(val summary: String, val followup: FollowupDraft?)
+data class MeetingDraft(val summary: String, val followups: List<FollowupDraft>)
 data class ManualAnalysis(val conclusion: String, val evidence: String, val questions: String)
 
 /** Sends only user-approved transcript text to Bailian after an explicit tap. */
@@ -31,8 +31,8 @@ internal object BailianClient {
         val raw = request(apiKey,
             "请忠实整理任何主题的会议，不因内容与工业自动化无关而拒绝。只输出 JSON 对象：" +
             "summary 为简洁中文纪要，包含主要内容、已确认事项、待办和待确认问题；" +
-            "followup 为一条最值得跟进的草稿对象，字段 quote,description,missingInfo,action," +
-            "opportunityGoal,currentState,missingData,pilot。没有明确客户痛点或待办时 followup 为 null。" +
+            "followups 为待办草稿数组，最多 8 条，每条字段 quote,description,missingInfo,action," +
+            "opportunityGoal,currentState,missingData,pilot,owner,dueDate。没有明确待办时为空数组。" +
             "quote 必须是转写原文中的短句；没有的字段填空字符串。不得编造型号、参数、日期或承诺。",
             transcript)
         return parseMeetingDraft(raw, transcript)
@@ -45,10 +45,25 @@ internal object BailianClient {
         val json = JSONObject(raw.substring(start, end + 1))
         val summary = json.optString("summary").trim()
         require(summary.isNotBlank()) { "AI 未返回纪要，请重试" }
-        val followup = json.optJSONObject("followup")?.let {
-            parseFollowupDraft(it.toString(), transcript)
-        }?.takeIf { it.quote.isNotBlank() && it.action.isNotBlank() }
-        return MeetingDraft(summary, followup)
+        val array = json.optJSONArray("followups") ?: JSONArray()
+        val followups = (0 until minOf(array.length(), 8)).mapNotNull { index ->
+            array.optJSONObject(index)?.let { parseFollowupDraft(it.toString(), transcript) }
+        }.filter { it.action.isNotBlank() }
+        return MeetingDraft(summary, followups)
+    }
+
+    fun extractFollowups(apiKey: String, transcript: String): List<FollowupDraft> {
+        val raw = request(apiKey,
+            "从原文提取最多 8 条可执行待办，只输出 JSON 对象，字段 followups 为数组。" +
+            "每条包含 quote,description,missingInfo,action,opportunityGoal,currentState," +
+            "missingData,pilot,owner,dueDate。quote 必须逐字出现于原文；没有明确负责人和日期则填空。" +
+            "客户明确要求、我方承诺、AI 建议须在 description 中说明来源，不要编造事实。",
+            transcript)
+        val parsed = JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1))
+        val array = parsed.optJSONArray("followups") ?: JSONArray()
+        return (0 until minOf(array.length(), 8)).mapNotNull { index ->
+            array.optJSONObject(index)?.let { parseFollowupDraft(it.toString(), transcript) }
+        }.filter { it.action.isNotBlank() }
     }
 
     fun extractFollowup(apiKey: String, transcript: String): FollowupDraft {
@@ -100,7 +115,7 @@ internal object BailianClient {
             if (quote.isNotBlank() && transcript.contains(quote)) quote else "",
             field("description"), field("missingInfo"), field("action"),
             field("opportunityGoal"), field("currentState"),
-            field("missingData"), field("pilot"))
+            field("missingData"), field("pilot"), field("owner"), field("dueDate"))
     }
 
     private fun request(apiKey: String, system: String, transcript: String): String {

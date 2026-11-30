@@ -35,11 +35,15 @@ class MainActivity : ComponentActivity() {
     private var onGranted: (() -> Unit)? = null
     private var recordingState = mutableStateOf(false)
     private var pausedState = mutableStateOf(false)
+    private var recordingErrorState = mutableStateOf<String?>(null)
+    private var recordingSavedState = mutableStateOf<String?>(null)
     private var fileState = mutableStateOf<List<File>>(emptyList())
     private val recordingReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             recordingState.value = RecordingService.startedAt > 0
             pausedState.value = RecordingService.paused
+            recordingErrorState.value = RecordingService.lastError
+            recordingSavedState.value = RecordingService.lastSavedInfo
             fileState.value = recordings()
         }
     }
@@ -53,6 +57,8 @@ class MainActivity : ComponentActivity() {
         }
         recordingState.value = RecordingService.startedAt > 0
         pausedState.value = RecordingService.paused
+        recordingErrorState.value = RecordingService.lastError
+        recordingSavedState.value = RecordingService.lastSavedInfo
         fileState.value = recordings()
     }
 
@@ -83,16 +89,38 @@ class MainActivity : ComponentActivity() {
         setContent {
             val recording by recordingState
             val paused by pausedState
+            val recorderError by recordingErrorState
+            val recordedInfo by recordingSavedState
             val files by fileState
             var player by remember { mutableStateOf<MediaPlayer?>(null) }
+            var playingFile by remember { mutableStateOf<String?>(null) }
+            var playbackPaused by remember { mutableStateOf(false) }
             val database = remember { CustomerDatabase(applicationContext) }
             val knowledgeDatabase = remember { KnowledgeDatabase(applicationContext) }
             var customers by remember { mutableStateOf(database.listCustomers()) }
+            var contactsRefresh by remember { mutableIntStateOf(0) }
+            val contactsByCompany = remember(customers, contactsRefresh) {
+                customers.associate { it.id to database.listContacts(it.id) }
+            }
             var customerName by remember { mutableStateOf("") }
             var customerCompany by remember { mutableStateOf("") }
             var customerPhone by remember { mutableStateOf("") }
+            var officeAddress by remember { mutableStateOf("") }
+            var siteAddress by remember { mutableStateOf("") }
+            var customerDepartment by remember { mutableStateOf("") }
+            var customerTitle by remember { mutableStateOf("") }
+            var customerEmail by remember { mutableStateOf("") }
+            var customerWechat by remember { mutableStateOf("") }
+            var customerSearch by remember { mutableStateOf("") }
+            var meetingCustomerSearch by remember { mutableStateOf("") }
+            var extraContactName by remember { mutableStateOf("") }
+            var extraContactPhone by remember { mutableStateOf("") }
+            var extraContactTitle by remember { mutableStateOf("") }
+            var extraContactEmail by remember { mutableStateOf("") }
+            var extraContactWechat by remember { mutableStateOf("") }
             var customerNotes by remember { mutableStateOf("") }
             var customerError by remember { mutableStateOf<String?>(null) }
+            var editingCompany by remember { mutableStateOf<Customer?>(null) }
             var backupBusy by remember { mutableStateOf(false) }
             var backupStatus by remember { mutableStateOf<String?>(null) }
             val exportBackup = rememberLauncherForActivityResult(
@@ -147,7 +175,7 @@ class MainActivity : ComponentActivity() {
             var keyStatus by remember { mutableStateOf<String?>(null) }
             var generating by remember { mutableStateOf(false) }
             var localProgress by remember { mutableStateOf("") }
-            var followupDraft by remember { mutableStateOf<FollowupDraft?>(null) }
+            var followupDrafts by remember { mutableStateOf<List<FollowupDraft>>(emptyList()) }
             var currentTab by remember { mutableIntStateOf(0) }
             val accent = Color(0xFF146B66)
             MaterialTheme(
@@ -160,6 +188,31 @@ class MainActivity : ComponentActivity() {
                     onSurface = Color(0xFF172A28)
                 )
             ) {
+                editingCompany?.let { item ->
+                    AlertDialog(onDismissRequest = { editingCompany = null },
+                        title = { Text("编辑公司档案") },
+                        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                            OutlinedTextField(item.company, { editingCompany = item.copy(company = it) },
+                                label = { Text("公司名称") })
+                            OutlinedTextField(item.officeAddress,
+                                { editingCompany = item.copy(officeAddress = it) },
+                                label = { Text("公司地址") })
+                            OutlinedTextField(item.siteAddress,
+                                { editingCompany = item.copy(siteAddress = it) },
+                                label = { Text("项目现场地址") })
+                            OutlinedTextField(item.notes, { editingCompany = item.copy(notes = it) },
+                                label = { Text("备注") })
+                        } },
+                        confirmButton = { TextButton(onClick = {
+                            runCatching { database.updateCompany(item.id, item.company,
+                                item.officeAddress, item.siteAddress, item.notes) }
+                                .onSuccess { customers = database.listCustomers(); editingCompany = null
+                                    customerError = "公司档案已更新" }
+                                .onFailure { customerError = it.message ?: "更新失败" }
+                        }) { Text("保存修改") } },
+                        dismissButton = { TextButton(onClick = { editingCompany = null }) {
+                            Text("取消") } })
+                }
                 renameTarget?.let { target ->
                     AlertDialog(
                         onDismissRequest = { renameTarget = null },
@@ -243,11 +296,9 @@ class MainActivity : ComponentActivity() {
                         Button(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                            if (!recording) { start { recordingState.value = true } }
+                            if (!recording) { start { recordingErrorState.value = null } }
                             else {
                                 startService(Intent(this@MainActivity, RecordingService::class.java).setAction("STOP"))
-                                recordingState.value = false
-                                fileState.value = recordings()
                             }
                         }) { Text(if (recording) "停止并保存" else "开始录音") }
                                 if (recording) OutlinedButton(
@@ -259,6 +310,8 @@ class MainActivity : ComponentActivity() {
                                 ) { Text(if (paused) "继续录音" else "暂停录音") }
                                 Text("录音保存在本机应用私有目录",
                                     style = MaterialTheme.typography.bodySmall)
+                                recorderError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                recordedInfo?.let { Text("最近保存：$it", style = MaterialTheme.typography.bodySmall) }
                             }
                         }
                         Spacer(Modifier.height(24.dp))
@@ -281,17 +334,18 @@ class MainActivity : ComponentActivity() {
                                     colors = CardDefaults.cardColors(containerColor = Color.White)
                                 ) {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                                    Text(file.nameWithoutExtension,
+                                    Text(RecordingLabels.displayName(file),
                                         style = MaterialTheme.typography.titleMedium,
                                         maxLines = 1)
                                     Text(java.text.DateFormat.getDateTimeInstance(
                                         java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
                                     ).format(java.util.Date(file.lastModified())),
                                         style = MaterialTheme.typography.bodySmall)
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.SpaceBetween) {
                                     TextButton(onClick = {
                                         selectedFile = file
-                                        followupDraft = null
+                                        followupDrafts = emptyList()
                                         val meeting = database.meetingForAudio(file.absolutePath)
                                         meetingTitle = meeting?.title ?: "纪要_" +
                                             java.text.SimpleDateFormat("yyyy-MM-dd_HH:mm", java.util.Locale.CHINA)
@@ -304,25 +358,50 @@ class MainActivity : ComponentActivity() {
                                         currentTab = 1
                                     }) { Text("纪要") }
                                     TextButton(onClick = {
-                                        player?.release()
                                         try {
-                                            player = MediaPlayer().apply {
-                                                setDataSource(file.absolutePath)
-                                                setOnCompletionListener { completed ->
-                                                    completed.release()
-                                                    player = null
+                                            if (playingFile == file.absolutePath && player != null) {
+                                                if (playbackPaused) {
+                                                    player?.start()
+                                                    playbackPaused = false
+                                                } else {
+                                                    player?.pause()
+                                                    playbackPaused = true
                                                 }
-                                                prepare()
-                                                start()
+                                            } else {
+                                                player?.release()
+                                                player = MediaPlayer().apply {
+                                                    setDataSource(file.absolutePath)
+                                                    setOnCompletionListener { completed ->
+                                                        completed.release()
+                                                        player = null
+                                                        playingFile = null
+                                                        playbackPaused = false
+                                                    }
+                                                    prepare()
+                                                    start()
+                                                }
+                                                playingFile = file.absolutePath
+                                                playbackPaused = false
                                             }
+                                            recordingActionError = null
                                         } catch (error: Exception) {
                                             player?.release()
                                             player = null
+                                            playingFile = null
+                                            playbackPaused = false
+                                            recordingActionError = "播放失败：${error.message ?: "录音文件无法读取"}"
                                         }
-                                    }) { Text("播放") }
+                                    }) { Text(if (playingFile == file.absolutePath)
+                                        if (playbackPaused) "继续" else "暂停" else "播放") }
+                                    if (playingFile == file.absolutePath) TextButton(onClick = {
+                                        player?.release()
+                                        player = null
+                                        playingFile = null
+                                        playbackPaused = false
+                                    }) { Text("停止") }
                                     TextButton(onClick = {
                                         renameTarget = file
-                                        renameText = file.nameWithoutExtension
+                                        renameText = RecordingLabels.displayName(file)
                                         recordingActionError = null
                                     }) { Text("改名") }
                                     TextButton(onClick = { deleteTarget = file }) { Text("删除") }
@@ -344,21 +423,30 @@ class MainActivity : ComponentActivity() {
                         }
                         selectedFile?.let { file ->
                             Spacer(Modifier.height(24.dp))
-                            Text("当前录音 · ${file.nameWithoutExtension}", style = MaterialTheme.typography.titleMedium,
+                            Text("当前录音 · ${RecordingLabels.displayName(file)}", style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary)
                             OutlinedTextField(
                                 value = meetingTitle, onValueChange = { meetingTitle = it },
                                 label = { Text("会议标题") }, modifier = Modifier.fillMaxWidth()
                             )
-                            Text("关联客户")
+                            Text("关联公司")
+                            OutlinedTextField(meetingCustomerSearch,
+                                { meetingCustomerSearch = it }, label = { Text("搜索公司或联系人") },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true)
                             Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
                                 FilterChip(selected = selectedCustomerId == null,
                                     onClick = { selectedCustomerId = null }, label = { Text("未关联") })
-                                customers.forEach { customer ->
+                                customers.filter { customer ->
+                                    meetingCustomerSearch.isBlank() ||
+                                        customer.company.contains(meetingCustomerSearch, true) ||
+                                        customer.name.contains(meetingCustomerSearch, true) ||
+                                        contactsByCompany[customer.id].orEmpty().any {
+                                            it.name.contains(meetingCustomerSearch, true) }
+                                }.forEach { customer ->
                                     Spacer(Modifier.width(8.dp))
                                     FilterChip(selected = selectedCustomerId == customer.id,
                                         onClick = { selectedCustomerId = customer.id },
-                                        label = { Text(customer.name) })
+                                        label = { Text(customer.company) })
                                 }
                             }
                             OutlinedTextField(
@@ -437,10 +525,10 @@ class MainActivity : ComponentActivity() {
                                         runOnUiThread {
                                             result.onSuccess {
                                                 summary = it.summary
-                                                followupDraft = it.followup
-                                                meetingError = if (it.followup == null)
+                                                followupDrafts = it.followups
+                                                meetingError = if (it.followups.isEmpty())
                                                     "纪要已生成；未找到有原文依据的待办草稿。请检查并保存纪要"
-                                                else "纪要和待办草稿已生成。保存纪要后，到「跟进」确认待办"
+                                                else "纪要及 ${it.followups.size} 条待办草稿已生成。请到「跟进」确认"
                                             }
                                                 .onFailure { meetingError = it.message ?: "生成失败" }
                                             generating = false
@@ -458,11 +546,11 @@ class MainActivity : ComponentActivity() {
                                     meetingError = "正在从转写文本提取跟进草稿；只发送文字到百炼"
                                     Thread {
                                         val result = runCatching {
-                                            BailianClient.extractFollowup(bailianKey, transcript)
+                                            BailianClient.extractFollowups(bailianKey, transcript)
                                         }
                                         runOnUiThread {
                                             result.onSuccess {
-                                                followupDraft = it
+                                                followupDrafts = it
                                                 currentTab = 3
                                                 meetingError = "请核对草稿后再保存"
                                             }.onFailure { meetingError = it.message ?: "提取失败" }
@@ -478,7 +566,7 @@ class MainActivity : ComponentActivity() {
                                 try {
                                     database.saveMeeting(file.absolutePath, selectedCustomerId,
                                         meetingTitle, transcript, summary)
-                                    meetingError = if (followupDraft != null)
+                                    meetingError = if (followupDrafts.isNotEmpty())
                                         "纪要已保存在本机；待办草稿尚未保存，请点下方按钮确认"
                                     else "纪要已保存在本机；当前没有待办草稿"
                                     android.widget.Toast.makeText(this@MainActivity,
@@ -487,12 +575,12 @@ class MainActivity : ComponentActivity() {
                                     meetingError = error.message ?: "保存失败"
                                 }
                             }) { Text("保存纪要") }
-                            if (followupDraft != null) Button(
+                            if (followupDrafts.isNotEmpty()) Button(
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = selectedCustomerId != null,
                                 onClick = { currentTab = 3 }
                             ) { Text("前往跟进，确认并保存待办") }
-                            if (followupDraft != null && selectedCustomerId == null)
+                            if (followupDrafts.isNotEmpty() && selectedCustomerId == null)
                                 Text("请先在上方选择客户，才能保存待办草稿。")
                             meetingError?.let {
                                 Text(it, color = MaterialTheme.colorScheme.primary,
@@ -523,35 +611,82 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Spacer(Modifier.height(18.dp))
-                        OutlinedTextField(value = customerName, onValueChange = { customerName = it }, label = { Text("客户姓名 *") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = customerCompany, onValueChange = { customerCompany = it }, label = { Text("公司") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerCompany, onValueChange = { customerCompany = it }, label = { Text("公司名称 *") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerName, onValueChange = { customerName = it }, label = { Text("主要联系人") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerTitle, onValueChange = { customerTitle = it }, label = { Text("职务") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerDepartment, onValueChange = { customerDepartment = it }, label = { Text("部门") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = customerPhone, onValueChange = { customerPhone = it }, label = { Text("联系电话") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerEmail, onValueChange = { customerEmail = it }, label = { Text("邮箱") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customerWechat, onValueChange = { customerWechat = it }, label = { Text("微信") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = officeAddress, onValueChange = { officeAddress = it }, label = { Text("公司地址") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = siteAddress, onValueChange = { siteAddress = it }, label = { Text("项目现场地址") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = customerNotes, onValueChange = { customerNotes = it }, label = { Text("需求与备注") }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(10.dp))
                         Button(modifier = Modifier.fillMaxWidth(), onClick = {
-                            if (customerName.isBlank()) customerError = "请填写客户姓名"
+                            if (customerCompany.isBlank()) customerError = "请填写公司名称"
                             else try {
-                                database.addCustomer(customerName, customerCompany, customerPhone, customerNotes)
+                                database.addCustomer(customerName, customerCompany, customerPhone, customerNotes,
+                                    officeAddress, siteAddress, customerDepartment, customerTitle,
+                                    customerEmail, customerWechat)
                                 customers = database.listCustomers()
                                 customerName = ""; customerCompany = ""; customerPhone = ""; customerNotes = ""
-                                customerError = null
+                                officeAddress = ""; siteAddress = ""; customerDepartment = ""
+                                customerTitle = ""; customerEmail = ""; customerWechat = ""
+                                customerError = "公司档案已保存"
                             } catch (e: Exception) { customerError = e.message ?: "保存失败" }
                         }) { Text("保存客户") }
                         customerError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         Spacer(Modifier.height(20.dp))
-                        Text("已保存客户", style = MaterialTheme.typography.titleLarge,
+                        Text("已保存公司", style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold)
-                        customers.forEach { customer ->
+                        OutlinedTextField(customerSearch, { customerSearch = it },
+                            label = { Text("搜索公司或联系人") }, modifier = Modifier.fillMaxWidth())
+                        customers.filter { customer ->
+                            customerSearch.isBlank() || customer.company.contains(customerSearch, true) ||
+                                customer.name.contains(customerSearch, true) ||
+                                contactsByCompany[customer.id].orEmpty().any { it.name.contains(customerSearch, true) }
+                        }.forEach { customer ->
                             Card(modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                                 shape = RoundedCornerShape(18.dp)) {
                                 Column(Modifier.padding(16.dp)) {
-                                    Text(customer.name + if (customer.company.isNotBlank()) " · " + customer.company else "",
-                                        style = MaterialTheme.typography.titleMedium)
+                                    Text(customer.company, style = MaterialTheme.typography.titleMedium)
+                                    contactsByCompany[customer.id].orEmpty().forEach { contact ->
+                                        Text("${contact.name}${contact.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}  ${contact.phone}")
+                                    }
+                                    if (customer.officeAddress.isNotBlank()) Text("公司地址：${customer.officeAddress}")
+                                    if (customer.siteAddress.isNotBlank()) Text("项目现场：${customer.siteAddress}")
                                     if (customer.phone.isNotBlank()) Text(customer.phone)
                                     if (customer.notes.isNotBlank()) Text(customer.notes)
+                                    TextButton(onClick = { editingCompany = customer }) { Text("编辑公司") }
+                                    if (selectedCustomerId == customer.id) {
+                                        OutlinedTextField(extraContactName, { extraContactName = it },
+                                            label = { Text("新增联系人姓名") })
+                                        OutlinedTextField(extraContactTitle, { extraContactTitle = it },
+                                            label = { Text("职务") })
+                                        OutlinedTextField(extraContactPhone, { extraContactPhone = it },
+                                            label = { Text("联系电话") })
+                                        OutlinedTextField(extraContactEmail, { extraContactEmail = it },
+                                            label = { Text("邮箱") })
+                                        OutlinedTextField(extraContactWechat, { extraContactWechat = it },
+                                            label = { Text("微信") })
+                                        TextButton(onClick = {
+                                            runCatching { database.addContact(customer.id, extraContactName,
+                                                extraContactTitle, extraContactPhone,
+                                                extraContactEmail, extraContactWechat) }
+                                                .onSuccess {
+                                                    extraContactName = ""; extraContactTitle = ""
+                                                    extraContactPhone = ""; extraContactEmail = ""
+                                                    extraContactWechat = ""; customers = database.listCustomers()
+                                                    contactsRefresh++
+                                                    customerError = "联系人已保存"
+                                                }.onFailure { customerError = it.message ?: "保存失败" }
+                                        }) { Text("保存联系人") }
+                                    }
+                                    TextButton(onClick = { selectedCustomerId = if (selectedCustomerId == customer.id) null else customer.id }) {
+                                        Text("${if (selectedCustomerId == customer.id) "收起" else "添加联系人"}") }
                                     TextButton(onClick = {
                                         selectedCustomerId = customer.id
-                                        followupDraft = null
+                                        followupDrafts = emptyList()
                                         currentTab = 3
                                     }) { Text("查看跟进") }
                                 }
@@ -560,8 +695,8 @@ class MainActivity : ComponentActivity() {
                         }
                         if (currentTab == 3) {
                             FollowupScreen(database, customers, selectedCustomerId,
-                                followupDraft, if (followupDraft != null) selectedFile?.absolutePath else null,
-                                clearDraft = { followupDraft = null },
+                                followupDrafts, if (followupDrafts.isNotEmpty()) selectedFile?.absolutePath else null,
+                                clearDraft = { followupDrafts = emptyList() },
                                 onCustomerSelected = { selectedCustomerId = it })
                         }
                         if (currentTab == 4) {
