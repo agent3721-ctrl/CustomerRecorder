@@ -113,11 +113,13 @@ object SenseVoiceTranscriber {
 }
 
 /** Streaming downmix and box-filter resampling; bounds memory to one 30-second chunk. */
-internal class PcmChunker(private val sourceRate: Int, private val channels: Int) {
+internal class PcmChunker(private val sourceRate: Int, private val channels: Int,
+    chunkSeconds: Int = 30) {
     init {
-        require(sourceRate >= 16000 && channels in 1..2) { "暂不支持该录音的采样率或声道数" }
+        require(sourceRate >= 16000 && channels in 1..2 && chunkSeconds > 0) {
+            "暂不支持该录音的采样率或声道数" }
     }
-    private val chunk = FloatArray(16000 * 30)
+    private val chunk = FloatArray(16000 * chunkSeconds)
     private var used = 0
     private var phase = 0
     private var sum = 0f

@@ -39,7 +39,19 @@ object LocalTranscriber {
                 decoder.start()
                 Model(modelDir.absolutePath).use { model ->
                     var recognizer: Recognizer? = null
+                    var chunker: PcmChunker? = null
                     val result = StringBuilder()
+                    fun feed(samples: FloatArray) {
+                        if (samples.isEmpty()) return
+                        val pcm = ByteArray(samples.size * 2)
+                        samples.forEachIndexed { index, sample ->
+                            val value = (sample.coerceIn(-1f, 1f) * 32767).toInt()
+                            pcm[index * 2] = value.toByte()
+                            pcm[index * 2 + 1] = (value shr 8).toByte()
+                        }
+                        val active = recognizer ?: error("离线识别器未准备好")
+                        if (active.acceptWaveForm(pcm, pcm.size)) appendText(result, active.result)
+                    }
                     val info = MediaCodec.BufferInfo()
                     var inputDone = false
                     var outputDone = false
@@ -69,13 +81,14 @@ object LocalTranscriber {
                                 val outputFormat = decoder.outputFormat
                                 val sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                                 val channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                                require(channels == 1) { "暂只支持单声道录音" }
+                                require(channels in 1..2) { "暂只支持单声道或双声道录音" }
                                 require(!outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING) ||
                                     outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_16BIT) {
                                     "暂不支持此录音的 PCM 格式"
                                 }
                                 recognizer?.close()
-                                recognizer = Recognizer(model, sampleRate.toFloat())
+                                recognizer = Recognizer(model, 16000f)
+                                chunker = PcmChunker(sampleRate, channels, 1)
                                 progress("本机转写中")
                             } else if (outputIndex >= 0) {
                                 val buffer = decoder.getOutputBuffer(outputIndex)
@@ -84,18 +97,15 @@ object LocalTranscriber {
                                     if (recognizer == null) {
                                         val outputFormat = decoder.outputFormat
                                         val sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                                        require(outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) == 1) {
-                                            "暂只支持单声道录音"
-                                        }
-                                        recognizer = Recognizer(model, sampleRate.toFloat())
+                                        val channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                                        recognizer = Recognizer(model, 16000f)
+                                        chunker = PcmChunker(sampleRate, channels, 1)
                                     }
                                     buffer.position(info.offset)
                                     buffer.limit(info.offset + info.size)
                                     val pcm = ByteArray(info.size)
                                     buffer.get(pcm)
-                                    if (recognizer!!.acceptWaveForm(pcm, pcm.size)) {
-                                        appendText(result, recognizer!!.result)
-                                    }
+                                    chunker!!.accept(pcm) { feed(it) }
                                     val seconds = info.presentationTimeUs / 1_000_000
                                     if (seconds != lastProgress) {
                                         lastProgress = seconds
@@ -106,6 +116,7 @@ object LocalTranscriber {
                                 outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                             }
                         }
+                        chunker?.finish { feed(it) }
                         recognizer?.let { appendText(result, it.finalResult) }
                     } finally {
                         recognizer?.close()
