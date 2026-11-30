@@ -168,6 +168,32 @@ class MainActivity : ComponentActivity() {
             var renameText by remember { mutableStateOf("") }
             var deleteTarget by remember { mutableStateOf<File?>(null) }
             var recordingActionError by remember { mutableStateOf<String?>(null) }
+            val importAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) Thread {
+                    val result = runCatching {
+                        val directory = File(filesDir, "recordings")
+                        check(directory.isDirectory || directory.mkdirs()) { "无法创建录音目录" }
+                        val target = File(directory, "导入_${System.currentTimeMillis()}.m4a")
+                        try {
+                            contentResolver.openInputStream(uri).use { source ->
+                                requireNotNull(source) { "无法读取所选录音" }
+                                target.outputStream().use { destination -> source.copyTo(destination) }
+                            }
+                            require(target.length() > 0) { "录音文件为空" }
+                            target
+                        } catch (error: Exception) {
+                            target.delete()
+                            throw error
+                        }
+                    }
+                    runOnUiThread {
+                        result.onSuccess {
+                            fileState.value = recordings()
+                            recordingActionError = "录音已导入本机，请在最近录音中打开并转写"
+                        }.onFailure { recordingActionError = it.message ?: "导入失败" }
+                    }
+                }.start()
+            }
             var meetingTitle by remember { mutableStateOf("") }
             var transcript by remember { mutableStateOf("") }
             var senseVoiceResult by remember { mutableStateOf("") }
@@ -312,6 +338,8 @@ class MainActivity : ComponentActivity() {
                                             .setAction(if (paused) "RESUME" else "PAUSE"))
                                     }
                                 ) { Text(if (paused) "继续录音" else "暂停录音") }
+                                OutlinedButton(onClick = { importAudio.launch(arrayOf("audio/*")) },
+                                    modifier = Modifier.fillMaxWidth()) { Text("导入现有 M4A 录音做对比") }
                                 Text("录音保存在本机应用私有目录",
                                     style = MaterialTheme.typography.bodySmall)
                                 recorderError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
