@@ -32,8 +32,8 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     var missingData by remember(drafts) { mutableStateOf(opportunityDraft?.missingData.orEmpty()) }
     var pilot by remember(drafts) { mutableStateOf(opportunityDraft?.pilot.orEmpty()) }
     var editors by remember(drafts) { mutableStateOf(drafts.map {
-        DraftEditor(it.quote.isNotBlank(), it.quote, it.description, it.missingInfo,
-            it.action, it.owner, it.dueDate)
+        DraftEditor(true, it.quote, it.description, it.missingInfo,
+            it.action, it.owner.ifBlank { "我" }, it.dueDate)
     }) }
     var message by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -86,7 +86,7 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     if (editors.isNotEmpty()) {
         Spacer(Modifier.height(14.dp))
         Text("本次待办建议 · ${editors.size} 条", style = MaterialTheme.typography.titleLarge)
-        Text("逐条核对客户原话和 AI 建议，勾选后一次保存。未提及的负责人、日期保持空白。",
+        Text("逐条核对客户原话和 AI 建议，勾选后一次保存。负责人可修改，未提及的日期保持空白。",
             style = MaterialTheme.typography.bodySmall)
         editors.forEachIndexed { index, item ->
             Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -99,6 +99,10 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
                     }
                     fun update(value: DraftEditor) {
                         editors = editors.toMutableList().also { it[index] = value }
+                    }
+                    if (item.selected && (item.quote.isBlank() || item.description.isBlank() ||
+                            item.action.isBlank() || item.owner.isBlank())) {
+                        Text("请补齐带 * 的字段后保存", color = MaterialTheme.colorScheme.error)
                     }
                     OutlinedTextField(item.quote, { update(item.copy(quote = it)) },
                         label = { Text("客户原话 *") }, modifier = Modifier.fillMaxWidth())
@@ -123,7 +127,10 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
                 .onSuccess { count ->
                     clearDraft(); refresh++; message = "$count 条待办已保存到当前公司"
                     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-                }.onFailure { message = it.message ?: "保存失败" }
+                }.onFailure {
+                    message = it.message ?: "保存失败"
+                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                }
         }, modifier = Modifier.fillMaxWidth()) { Text("确认并保存选中待办") }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
     }

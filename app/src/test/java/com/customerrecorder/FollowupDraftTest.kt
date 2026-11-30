@@ -7,6 +7,19 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class FollowupDraftTest {
+    @Test fun combinesFiveActionsIntoAtMostThreeWithoutDroppingActions() {
+        val source = "请提供电机清单，确认驱动器参数，介绍工业软件、上位机开发和采购支持"
+        val actions = listOf("电机清单", "驱动器参数", "工业软件", "上位机开发", "采购支持")
+        val json = org.json.JSONObject().put("summary", "待办：" + actions.joinToString("；"))
+            .put("followups", org.json.JSONArray().apply {
+                actions.forEach { put(org.json.JSONObject().put("quote", "请提供电机清单")
+                    .put("description", "客户询问资料").put("action", it)) }
+            }).toString()
+        val result = BailianClient.parseMeetingDraft(json, source)
+        assertTrue(result.followups.size <= 3)
+        actions.forEach { action -> assertTrue(result.followups.any { it.action.contains(action) }) }
+    }
+
     @Test fun acceptsOlderSingleDraftFormatWithoutLosingSummary() {
         val source = "请提供电机清单"
         val raw = """{"summary":"客户需要产品资料","followup":{

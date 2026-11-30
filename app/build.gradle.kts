@@ -11,8 +11,8 @@ android {
         applicationId = "com.customerrecorder"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.9.1-test"
+        versionCode = 12
+        versionName = "0.9.2-test"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

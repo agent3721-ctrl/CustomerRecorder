@@ -31,7 +31,7 @@ internal object BailianClient {
         val raw = request(apiKey,
             "请忠实整理任何主题的会议，不因内容与工业自动化无关而拒绝。只输出 JSON 对象：" +
             "summary 为简洁中文纪要，包含主要内容、已确认事项、待办和待确认问题；" +
-            "followups 为待办草稿数组，最多 8 条，每条字段 quote,description,missingInfo,action," +
+            "followups 为待办草稿数组，优先合并同类动作成 2 条，最多 3 条；不要把同一资料请求拆成多条。每条字段 quote,description,missingInfo,action," +
             "opportunityGoal,currentState,missingData,pilot,owner,dueDate。没有明确待办时为空数组。" +
             "客户询问资料、参数或开发能力时，可提出需人工确认的回复动作，不必已有承诺。" +
             "quote 必须是转写原文中的短句；没有的字段填空字符串。不得编造型号、参数、日期或承诺。",
@@ -49,10 +49,29 @@ internal object BailianClient {
         val array = json.optJSONArray("followups") ?: JSONArray().apply {
             json.optJSONObject("followup")?.let { put(it) }
         }
-        val followups = (0 until minOf(array.length(), 8)).mapNotNull { index ->
+        val followups = (0 until array.length()).mapNotNull { index ->
             array.optJSONObject(index)?.let { parseFollowupDraft(it.toString(), transcript) }
         }.filter { it.action.isNotBlank() }
-        return MeetingDraft(summary, if (followups.isNotEmpty()) followups else summaryActionDrafts(summary))
+        return MeetingDraft(summary, coalesceDrafts(if (followups.isNotEmpty()) followups else summaryActionDrafts(summary)))
+    }
+
+    internal fun coalesceDrafts(drafts: List<FollowupDraft>): List<FollowupDraft> {
+        if (drafts.size <= 3) return drafts
+        fun join(values: List<String>) = values.filter { it.isNotBlank() }.distinct().joinToString("；")
+        return drafts.chunked((drafts.size + 2) / 3).map { group ->
+            group.first().copy(
+                quote = group.map { it.quote }.firstOrNull { it.isNotBlank() }.orEmpty(),
+                description = join(group.map { it.description }),
+                missingInfo = join(group.map { it.missingInfo }),
+                action = join(group.map { it.action }),
+                opportunityGoal = join(group.map { it.opportunityGoal }),
+                currentState = join(group.map { it.currentState }),
+                missingData = join(group.map { it.missingData }),
+                pilot = join(group.map { it.pilot }),
+                owner = group.map { it.owner }.distinct().singleOrNull().orEmpty(),
+                dueDate = group.map { it.dueDate }.distinct().singleOrNull().orEmpty()
+            )
+        }
     }
 
     internal fun summaryActionDrafts(summary: String): List<FollowupDraft> {
@@ -80,16 +99,16 @@ internal object BailianClient {
 
     fun extractFollowups(apiKey: String, transcript: String): List<FollowupDraft> {
         val raw = request(apiKey,
-            "从原文提取最多 8 条可执行待办，只输出 JSON 对象，字段 followups 为数组。" +
+            "从原文提取 2 条左右待办，合并同类动作，最多 3 条。只输出 JSON 对象，字段 followups 为数组。" +
             "每条包含 quote,description,missingInfo,action,opportunityGoal,currentState," +
             "missingData,pilot,owner,dueDate。quote 必须逐字出现于原文；没有明确负责人和日期则填空。" +
             "客户明确要求、我方承诺、AI 建议须在 description 中说明来源，不要编造事实。",
             transcript)
         val parsed = JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1))
         val array = parsed.optJSONArray("followups") ?: JSONArray()
-        return (0 until minOf(array.length(), 8)).mapNotNull { index ->
+        return coalesceDrafts((0 until array.length()).mapNotNull { index ->
             array.optJSONObject(index)?.let { parseFollowupDraft(it.toString(), transcript) }
-        }.filter { it.action.isNotBlank() }
+        }.filter { it.action.isNotBlank() })
     }
 
     fun extractFollowup(apiKey: String, transcript: String): FollowupDraft {
