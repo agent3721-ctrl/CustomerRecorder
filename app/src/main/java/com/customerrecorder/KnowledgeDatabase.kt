@@ -17,6 +17,34 @@ data class Manual(val id: Long, val name: String, val kind: String,
 data class ManualHit(val documentId: Long, val manualName: String, val version: String,
     val page: Int, val excerpt: String)
 
+/** Keeps exact model identifiers while extracting useful terms from natural-language questions. */
+internal object KnowledgeQuery {
+    private val domainTerms = listOf("驱动器", "触摸屏", "工业软件", "上位机", "数据采集",
+        "电机", "扭矩", "转矩", "功率", "电流", "电压", "通信", "通讯", "能耗", "水电气")
+    private val ignored = setOf("怎么", "如何", "请问", "查询", "有没有", "是否", "关于", "什么", "哪个")
+
+    fun terms(query: String): List<String> {
+        val words = Regex("[A-Za-z][A-Za-z0-9._-]*|[0-9][A-Za-z0-9._-]*|[\\u4e00-\\u9fff]{2,}")
+            .findAll(query).map { it.value }.toList()
+        val expanded = words.flatMap { word ->
+            if (word.first() !in '\u4e00'..'\u9fff') listOf(word)
+            else {
+                val known = domainTerms.filter { word.contains(it) }
+                if (known.isNotEmpty()) known else if (word.length <= 6) listOf(word)
+                else word.windowed(2, 2).filter { it !in ignored }
+            }
+        }
+        return expanded.filter { it.length >= 2 && it !in ignored }
+            .distinctBy { it.lowercase() }.take(8)
+    }
+
+    fun score(text: String, name: String, terms: List<String>): Int = terms.sumOf { term ->
+        val exact = text.contains(term, ignoreCase = true)
+        val title = name.contains(term, ignoreCase = true)
+        (if (exact) 10 + term.length else 0) + (if (title) 20 else 0)
+    }
+}
+
 /** Local text extraction and keyword search for user-selected manuals. */
 class KnowledgeDatabase(private val context: Context) :
     SQLiteOpenHelper(context, "knowledge.db", null, 1) {
@@ -105,29 +133,35 @@ class KnowledgeDatabase(private val context: Context) :
     }
 
     fun search(query: String, kind: String? = null): List<ManualHit> {
-        val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.take(5)
+        val terms = KnowledgeQuery.terms(query)
         if (terms.isEmpty()) return emptyList()
-        val conditions = terms.joinToString(" AND ") { "p.text LIKE ? ESCAPE '\\'" } +
-            if (kind.isNullOrBlank()) "" else " AND d.kind=?"
-        val args = (terms.map { "%" + it.replace("\\", "\\\\")
-            .replace("%", "\\%").replace("_", "\\_") + "%" } +
+        val conditions = "(" + terms.joinToString(" OR ") {
+            "p.text LIKE ? ESCAPE '\\' OR d.name LIKE ? ESCAPE '\\'"
+        } + ")" + if (kind.isNullOrBlank()) "" else " AND d.kind=?"
+        val escaped = terms.map { "%" + it.replace("\\", "\\\\")
+            .replace("%", "\\%").replace("_", "\\_") + "%" }
+        val args = (escaped.flatMap { listOf(it, it) } +
             if (kind.isNullOrBlank()) emptyList() else listOf(kind)).toTypedArray()
-        return buildList {
+        val candidates = buildList {
             readableDatabase.rawQuery(
                 "SELECT d.id,d.name,d.version,p.page_number,p.text FROM pages p " +
                     "JOIN documents d ON d.id=p.document_id WHERE $conditions " +
-                    "ORDER BY d.id DESC,p.page_number LIMIT 50", args
+                    "ORDER BY d.id DESC,p.page_number LIMIT 400", args
             ).use { cursor ->
                 while (cursor.moveToNext()) {
                     val text = cursor.getString(4)
-                    val at = text.indexOf(terms.first(), ignoreCase = true).coerceAtLeast(0)
+                    val name = cursor.getString(1)
+                    val at = terms.map { text.indexOf(it, ignoreCase = true) }
+                        .firstOrNull { it >= 0 } ?: 0
                     val start = (at - 55).coerceAtLeast(0)
                     val end = (at + 135).coerceAtMost(text.length)
-                    add(ManualHit(cursor.getLong(0), cursor.getString(1), cursor.getString(2),
-                        cursor.getInt(3), text.substring(start, end).replace(Regex("\\s+"), " ")))
+                    add(KnowledgeQuery.score(text, name, terms) to ManualHit(cursor.getLong(0),
+                        name, cursor.getString(2), cursor.getInt(3),
+                        text.substring(start, end).replace(Regex("\\s+"), " "))))
                 }
             }
         }
+        return candidates.sortedByDescending { it.first }.take(50).map { it.second }
     }
 
     fun pageText(documentId: Long, page: Int): String = readableDatabase.rawQuery(

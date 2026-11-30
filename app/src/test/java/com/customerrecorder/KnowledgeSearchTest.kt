@@ -11,6 +11,22 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class KnowledgeSearchTest {
+    @Test fun ranksSeveralTermsAndKeepsCategoryFilter() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val source = File(context.cacheDir, "ranking.txt")
+        source.writeText("PLC 连接 SCADA 平台，电机驱动器型号 P-100。")
+        val database = KnowledgeDatabase(context)
+        val first = database.importManual(Uri.fromFile(source), "编程手册", "V2")
+        val terms = KnowledgeQuery.terms("PLC、SCADA 与电机怎么连接？")
+        assertTrue(terms.contains("PLC"))
+        assertTrue(terms.contains("SCADA"))
+        assertTrue(terms.contains("电机"))
+        assertEquals(first.id, database.search("PLC 电机", "编程手册").first().documentId)
+        assertTrue(database.search("PLC 电机", "选型手册").isEmpty())
+        assertTrue(KnowledgeQuery.terms("P-100 功率").contains("P-100"))
+        database.delete(first)
+    }
+
     @Test fun importsFindsCitedPageAndDeletesTextManual() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val source = File(context.cacheDir, "manual.txt")

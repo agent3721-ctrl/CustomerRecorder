@@ -196,8 +196,6 @@ class MainActivity : ComponentActivity() {
             }
             var meetingTitle by remember { mutableStateOf("") }
             var transcript by remember { mutableStateOf("") }
-            var senseVoiceResult by remember { mutableStateOf("") }
-            var senseVoiceSeconds by remember { mutableStateOf(0L) }
             var summary by remember { mutableStateOf("") }
             var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
             var meetingError by remember { mutableStateOf<String?>(null) }
@@ -379,7 +377,6 @@ class MainActivity : ComponentActivity() {
                                         if (selectedFile?.absolutePath != file.absolutePath)
                                             followupDrafts = emptyList()
                                         selectedFile = file
-                                        senseVoiceResult = ""
                                         val meeting = database.meetingForAudio(file.absolutePath)
                                         meetingTitle = meeting?.title ?: "纪要_" +
                                             java.text.SimpleDateFormat("yyyy-MM-dd_HH:mm", java.util.Locale.CHINA)
@@ -520,33 +517,6 @@ class MainActivity : ComponentActivity() {
                                 enabled = !generating,
                                 onClick = {
                                     generating = true
-                                    meetingError = "正在本机转写；首次使用需准备离线模型"
-                                    localProgress = "准备模型"
-                                    Thread {
-                                        val result = runCatching {
-                                            LocalTranscriber.transcribe(applicationContext, file) { progress ->
-                                                runOnUiThread { localProgress = progress }
-                                            }
-                                        }
-                                        runOnUiThread {
-                                            result.onSuccess {
-                                                transcript = it
-                                                meetingError = "本地转写完成，请校对工业术语和型号并保存"
-                                            }.onFailure { meetingError = it.message ?: "本地转写失败" }
-                                            localProgress = ""
-                                            generating = false
-                                        }
-                                    }.start()
-                                }
-                            ) { Text("本机离线转写（测试）") }
-                            if (localProgress.isNotBlank()) Text(localProgress)
-                            Text("不上传录音。当前为轻量中文模型，英文和产品型号可能识别不准。",
-                                style = MaterialTheme.typography.bodySmall)
-                            Button(
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !generating,
-                                onClick = {
-                                    generating = true
                                     meetingError = "正在用 SenseVoice 本机转写；不会上传录音"
                                     localProgress = "准备 SenseVoice 模型"
                                     val started = android.os.SystemClock.elapsedRealtime()
@@ -558,26 +528,19 @@ class MainActivity : ComponentActivity() {
                                         }
                                         runOnUiThread {
                                             result.onSuccess {
-                                                senseVoiceResult = it
-                                                senseVoiceSeconds =
-                                                    (android.os.SystemClock.elapsedRealtime() - started) / 1000
-                                                meetingError = "SenseVoice 转写完成，请核对术语和数字"
+                                                transcript = it
+                                                val seconds = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+                                                meetingError = "本机转写完成，耗时 ${seconds} 秒；请校对术语、型号和数字并保存"
                                             }.onFailure { meetingError = it.message ?: "SenseVoice 转写失败" }
                                             localProgress = ""
                                             generating = false
                                         }
                                     }.start()
                                 }
-                            ) { Text("SenseVoice 本机转写（对比测试）") }
-                            if (senseVoiceResult.isNotBlank()) {
-                                Text("SenseVoice 结果 · 耗时 ${senseVoiceSeconds} 秒；请与上方转写文字比较")
-                                OutlinedTextField(senseVoiceResult, { senseVoiceResult = it },
-                                    label = { Text("SenseVoice 识别文字（可校对）") },
-                                    modifier = Modifier.fillMaxWidth(), minLines = 4)
-                                OutlinedButton(onClick = { transcript = senseVoiceResult }) {
-                                    Text("采用此结果作为纪要转写文字")
-                                }
-                            }
+                            ) { Text("本机离线转写") }
+                            if (localProgress.isNotBlank()) Text(localProgress)
+                            Text("录音只在本机处理。生成纪要前，请先核对产品型号和数字。",
+                                style = MaterialTheme.typography.bodySmall)
                             Spacer(Modifier.height(8.dp))
                             if (transcript.isNotBlank() && bailianKey.isBlank())
                                 Text("输入百炼 API Key 后可生成 AI 纪要。")

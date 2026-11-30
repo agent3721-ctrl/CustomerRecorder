@@ -16,12 +16,19 @@ data class ManualAnalysis(val conclusion: String, val evidence: String, val ques
 
 /** Sends only user-approved transcript text to Bailian after an explicit tap. */
 internal object BailianClient {
+    private const val MEETING_DETAIL_RULES =
+        "纪要应保留原文中的客户问题、产品参数、软件需求、项目阶段和我方答复，不能为了简短而省略不同主题。" +
+        "summary 按换行分栏：主要内容、已确认事项、待办、待确认问题、未提及信息。" +
+        "纪要细节不受待办条数限制；原文较长时适当展开，原文很短时不凑字数。" +
+        "区分客户原话、已确认事实和待核实建议。原文未出现的品牌、型号、HMI、SCADA、方案及我方能力，" +
+        "不得写成事实或客户要求；必要时标为‘建议核实’。数字、单位、时间和型号不确定时写‘待核实’。"
+
     fun summarize(apiKey: String, transcript: String): String {
         require(apiKey.isNotBlank()) { "请填写百炼 API Key" }
         require(transcript.isNotBlank()) { "请先填写转写文本" }
         return request(apiKey,
             "你是会议记录整理助手。对任何主题的录音转写都要忠实整理，不能因为内容与工业自动化、PLC或数字化无关而拒绝。" +
-            "请用简洁中文输出：主要内容、已确认事项、待办、待确认问题。没有的项目写‘未提及’。" +
+            MEETING_DETAIL_RULES +
             "仅在原文实际提到时，额外整理设备、型号、工艺或数字化机会。不得编造客户承诺、日期或技术参数。",
             transcript)
     }
@@ -29,8 +36,9 @@ internal object BailianClient {
     fun summarizeWithFollowup(apiKey: String, transcript: String): MeetingDraft {
         require(transcript.isNotBlank()) { "请先填写转写文本" }
         val raw = request(apiKey,
-            "请忠实整理任何主题的会议，不因内容与工业自动化无关而拒绝。只输出 JSON 对象：" +
-            "summary 为简洁中文纪要，包含主要内容、已确认事项、待办和待确认问题；" +
+            "请忠实整理任何主题的会议，不因内容与工业自动化无关而拒绝。" +
+            MEETING_DETAIL_RULES + "只输出 JSON 对象：" +
+            "summary 为按上述栏目分行的详细中文纪要；" +
             "followups 为待办草稿数组，优先合并同类动作成 2 条，最多 3 条；不要把同一资料请求拆成多条。每条字段 quote,description,missingInfo,action," +
             "opportunityGoal,currentState,missingData,pilot,owner,dueDate。没有明确待办时为空数组。" +
             "客户询问资料、参数或开发能力时，可提出需人工确认的回复动作，不必已有承诺。" +
