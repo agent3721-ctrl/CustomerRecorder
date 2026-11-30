@@ -11,8 +11,8 @@ android {
         applicationId = "com.customerrecorder"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.9.3-test"
+        versionCode = 14
+        versionName = "0.10.0-asr-test"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -26,6 +26,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview:1.7.5")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("com.alphacephei:vosk-android:0.3.47")
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     debugImplementation("androidx.compose.ui:ui-tooling:1.7.5")
     testImplementation("junit:junit:4.13.2")

@@ -7,4 +7,5 @@ local.properties
 *.part
 *.jks
 *.keystore
+app/src/main/assets/sensevoice/
 .idea/

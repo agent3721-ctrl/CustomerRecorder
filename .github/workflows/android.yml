@@ -26,6 +26,15 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - name: Download verified offline SenseVoice model
+        run: |
+          curl -L --fail --retry 3 -o /tmp/sensevoice.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+          echo '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e  /tmp/sensevoice.tar.bz2' | sha256sum -c -
+          mkdir -p app/src/main/assets/sensevoice
+          tar -xjf /tmp/sensevoice.tar.bz2 -C /tmp
+          cp /tmp/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx app/src/main/assets/sensevoice/
+          cp /tmp/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt app/src/main/assets/sensevoice/
       - name: Build and check debug APK
         run: gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest --no-daemon
       - name: Verify APK signature

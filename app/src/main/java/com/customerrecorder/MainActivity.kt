@@ -170,6 +170,8 @@ class MainActivity : ComponentActivity() {
             var recordingActionError by remember { mutableStateOf<String?>(null) }
             var meetingTitle by remember { mutableStateOf("") }
             var transcript by remember { mutableStateOf("") }
+            var senseVoiceResult by remember { mutableStateOf("") }
+            var senseVoiceSeconds by remember { mutableStateOf(0L) }
             var summary by remember { mutableStateOf("") }
             var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
             var meetingError by remember { mutableStateOf<String?>(null) }
@@ -349,6 +351,7 @@ class MainActivity : ComponentActivity() {
                                         if (selectedFile?.absolutePath != file.absolutePath)
                                             followupDrafts = emptyList()
                                         selectedFile = file
+                                        senseVoiceResult = ""
                                         val meeting = database.meetingForAudio(file.absolutePath)
                                         meetingTitle = meeting?.title ?: "纪要_" +
                                             java.text.SimpleDateFormat("yyyy-MM-dd_HH:mm", java.util.Locale.CHINA)
@@ -511,6 +514,42 @@ class MainActivity : ComponentActivity() {
                             if (localProgress.isNotBlank()) Text(localProgress)
                             Text("不上传录音。当前为轻量中文模型，英文和产品型号可能识别不准。",
                                 style = MaterialTheme.typography.bodySmall)
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !generating,
+                                onClick = {
+                                    generating = true
+                                    meetingError = "正在用 SenseVoice 本机转写；不会上传录音"
+                                    localProgress = "准备 SenseVoice 模型"
+                                    val started = android.os.SystemClock.elapsedRealtime()
+                                    Thread {
+                                        val result = runCatching {
+                                            SenseVoiceTranscriber.transcribe(applicationContext, file) { progress ->
+                                                runOnUiThread { localProgress = progress }
+                                            }
+                                        }
+                                        runOnUiThread {
+                                            result.onSuccess {
+                                                senseVoiceResult = it
+                                                senseVoiceSeconds =
+                                                    (android.os.SystemClock.elapsedRealtime() - started) / 1000
+                                                meetingError = "SenseVoice 转写完成，请核对术语和数字"
+                                            }.onFailure { meetingError = it.message ?: "SenseVoice 转写失败" }
+                                            localProgress = ""
+                                            generating = false
+                                        }
+                                    }.start()
+                                }
+                            ) { Text("SenseVoice 本机转写（对比测试）") }
+                            if (senseVoiceResult.isNotBlank()) {
+                                Text("SenseVoice 结果 · 耗时 ${senseVoiceSeconds} 秒；请与上方转写文字比较")
+                                OutlinedTextField(senseVoiceResult, { senseVoiceResult = it },
+                                    label = { Text("SenseVoice 识别文字（可校对）") },
+                                    modifier = Modifier.fillMaxWidth(), minLines = 4)
+                                OutlinedButton(onClick = { transcript = senseVoiceResult }) {
+                                    Text("采用此结果作为纪要转写文字")
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             if (transcript.isNotBlank() && bailianKey.isBlank())
                                 Text("输入百炼 API Key 后可生成 AI 纪要。")
