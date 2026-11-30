@@ -6,7 +6,7 @@
 
 仓库目前公开，切勿提交真实客户资料、录音或密钥。
 
-PDF 文字提取使用 [pdfbox-android](https://github.com/TomRoush/PdfBox-Android)（Apache 2.0）。扫描版 PDF 目前没有 OCR；检索结果显示资料名、版本和页码，建议发送客户前核对手册原文。
+PDF 文字提取使用 [pdfbox-android](https://github.com/TomRoush/PdfBox-Android)（Apache 2.0）。扫描版 PDF 目前没有 OCR；检索结果显示资料名、版本和页码。可选择最多 8 个命中页，主动点击后将问题与这些页的文字片段发送百炼，生成结论、依据和待核实参数卡片，并保存为 TXT 报告；不会上传 PDF 文件。发送客户前须核对手册原文。
 
 ## 建议使用流程
 

@@ -34,10 +34,12 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private var onGranted: (() -> Unit)? = null
     private var recordingState = mutableStateOf(false)
+    private var pausedState = mutableStateOf(false)
     private var fileState = mutableStateOf<List<File>>(emptyList())
     private val recordingReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             recordingState.value = RecordingService.startedAt > 0
+            pausedState.value = RecordingService.paused
             fileState.value = recordings()
         }
     }
@@ -50,6 +52,7 @@ class MainActivity : ComponentActivity() {
             registerLegacyReceiver()
         }
         recordingState.value = RecordingService.startedAt > 0
+        pausedState.value = RecordingService.paused
         fileState.value = recordings()
     }
 
@@ -79,6 +82,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val recording by recordingState
+            val paused by pausedState
             val files by fileState
             var player by remember { mutableStateOf<MediaPlayer?>(null) }
             val database = remember { CustomerDatabase(applicationContext) }
@@ -231,7 +235,7 @@ class MainActivity : ComponentActivity() {
                         Card(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                             Column(Modifier.padding(22.dp)) {
-                                Text(if (recording) "正在录音" else "准备开始", style = MaterialTheme.typography.titleMedium)
+                                Text(if (paused) "录音已暂停" else if (recording) "正在录音" else "准备开始", style = MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.height(8.dp))
                                 Text(if (recording) "锁屏后继续录音，可从通知栏停止并保存"
                                      else "与客户面谈时点击下方按钮开始", style = MaterialTheme.typography.bodyMedium)
@@ -246,6 +250,13 @@ class MainActivity : ComponentActivity() {
                                 fileState.value = recordings()
                             }
                         }) { Text(if (recording) "停止并保存" else "开始录音") }
+                                if (recording) OutlinedButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        startService(Intent(this@MainActivity, RecordingService::class.java)
+                                            .setAction(if (paused) "RESUME" else "PAUSE"))
+                                    }
+                                ) { Text(if (paused) "继续录音" else "暂停录音") }
                                 Text("录音保存在本机应用私有目录",
                                     style = MaterialTheme.typography.bodySmall)
                             }
@@ -422,15 +433,21 @@ class MainActivity : ComponentActivity() {
                                     val key = bailianKey
                                     val text = transcript
                                     Thread {
-                                        val result = runCatching { BailianClient.summarize(key, text) }
+                                        val result = runCatching { BailianClient.summarizeWithFollowup(key, text) }
                                         runOnUiThread {
-                                            result.onSuccess { summary = it; meetingError = "请检查并保存纪要" }
+                                            result.onSuccess {
+                                                summary = it.summary
+                                                followupDraft = it.followup
+                                                meetingError = if (it.followup == null)
+                                                    "纪要已生成；未找到有原文依据的待办草稿。请检查并保存纪要"
+                                                else "纪要和待办草稿已生成。保存纪要后，到「跟进」确认待办"
+                                            }
                                                 .onFailure { meetingError = it.message ?: "生成失败" }
                                             generating = false
                                         }
                                     }.start()
                                 }
-                            ) { Text("发送转写文本并生成 AI 纪要") }
+                            ) { Text("生成 AI 纪要和待办草稿") }
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
                                 modifier = Modifier.fillMaxWidth(),
@@ -453,19 +470,30 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }.start()
                                 }
-                            ) { Text("发送文字到百炼并提取跟进草稿") }
-                            Text("先关联客户并校对转写文字。AI 草稿不会自动写入客户档案。",
+                            ) { Text("重新提取跟进草稿") }
+                            Text("先关联客户并校对转写文字。生成的待办需在「跟进」页确认后保存。",
                                 style = MaterialTheme.typography.bodySmall)
                             Spacer(Modifier.height(10.dp))
                             Button(modifier = Modifier.fillMaxWidth(), onClick = {
                                 try {
                                     database.saveMeeting(file.absolutePath, selectedCustomerId,
                                         meetingTitle, transcript, summary)
-                                    meetingError = "已保存在本机"
+                                    meetingError = if (followupDraft != null)
+                                        "纪要已保存在本机；待办草稿尚未保存，请点下方按钮确认"
+                                    else "纪要已保存在本机；当前没有待办草稿"
+                                    android.widget.Toast.makeText(this@MainActivity,
+                                        "纪要保存成功", android.widget.Toast.LENGTH_SHORT).show()
                                 } catch (error: Exception) {
                                     meetingError = error.message ?: "保存失败"
                                 }
                             }) { Text("保存纪要") }
+                            if (followupDraft != null) Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = selectedCustomerId != null,
+                                onClick = { currentTab = 3 }
+                            ) { Text("前往跟进，确认并保存待办") }
+                            if (followupDraft != null && selectedCustomerId == null)
+                                Text("请先在上方选择客户，才能保存待办草稿。")
                             meetingError?.let {
                                 Text(it, color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(top = 8.dp))
@@ -538,7 +566,7 @@ class MainActivity : ComponentActivity() {
                         }
                         if (currentTab == 4) {
                             KnowledgeScreen(this@MainActivity, knowledgeDatabase,
-                                database, selectedCustomerId)
+                                database, selectedCustomerId, bailianKey)
                         }
                     }
                 }

@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 
 /** Customer facts are saved only after the user reviews and confirms these fields. */
 @Composable
@@ -28,6 +29,7 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     var refresh by remember { mutableIntStateOf(0) }
     var finishingTask by remember { mutableStateOf<FollowupTask?>(null) }
     var taskResult by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
     finishingTask?.let { task ->
         AlertDialog(onDismissRequest = { finishingTask = null },
@@ -103,8 +105,10 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
             clearDraft()
             quote = ""; description = ""; missingInfo = ""; action = ""; dueDate = ""
             refresh++; message = "痛点和待办已保存"
+            android.widget.Toast.makeText(context, "待办保存成功", android.widget.Toast.LENGTH_SHORT).show()
         }.onFailure { message = it.message ?: "保存失败" }
     }, modifier = Modifier.fillMaxWidth()) { Text("确认并保存痛点与待办") }
+    message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
 
     Spacer(Modifier.height(20.dp))
     Text("数字化机会（可选）", style = MaterialTheme.typography.titleLarge)
@@ -125,7 +129,6 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
                 refresh++; message = "数字化机会已保存为线索"
             }.onFailure { message = it.message ?: "保存失败" }
     }, modifier = Modifier.fillMaxWidth()) { Text("保存数字化线索") }
-    message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
 
     Spacer(Modifier.height(20.dp))
     Text("未完成待办", style = MaterialTheme.typography.titleLarge)

@@ -14,6 +14,8 @@ class RecordingService : Service() {
         const val CHANGED = "com.customerrecorder.RECORDING_CHANGED"
         @Volatile var startedAt = 0L
             private set
+        @Volatile var paused = false
+            private set
     }
 
     private var recorder: MediaRecorder? = null
@@ -25,6 +27,8 @@ class RecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "START" -> startRecording()
+            "PAUSE" -> pauseRecording()
+            "RESUME" -> resumeRecording()
             "STOP" -> { stopRecording(); stopSelf() }
         }
         return START_NOT_STICKY
@@ -34,24 +38,8 @@ class RecordingService : Service() {
         if (recorder != null) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("recording", "会议录音", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, RecordingService::class.java).setAction("STOP"),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val notification = Notification.Builder(this, "recording")
-            .setContentTitle("正在录制会议")
-            .setContentText("录音保存在本机")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentIntent(open)
-            .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "停止并保存", stop).build())
-            .build()
         try {
-            startForeground(1, notification)
+            startForeground(1, notification())
             val directory = File(filesDir, "recordings")
             check(directory.isDirectory || directory.mkdirs()) { "无法创建录音目录" }
             val file = File.createTempFile("meeting_${System.currentTimeMillis()}_", ".part", directory)
@@ -70,6 +58,7 @@ class RecordingService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CustomerRecorder:microphone").apply { acquire() }
             activeRecorder.start()
             startedAt = SystemClock.elapsedRealtime()
+            paused = false
             publish()
         } catch (error: Exception) {
             android.util.Log.e("CustomerRecorder", "Recording could not start", error)
@@ -78,6 +67,53 @@ class RecordingService : Service() {
             pendingFile = null
             publish()
             stopSelf()
+        }
+    }
+
+    private fun notification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, RecordingService::class.java).setAction("STOP"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val toggle = PendingIntent.getService(
+            this, 2, Intent(this, RecordingService::class.java)
+                .setAction(if (paused) "RESUME" else "PAUSE"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return Notification.Builder(this, "recording")
+            .setContentTitle(if (paused) "录音已暂停" else "正在录制会议")
+            .setContentText("录音保存在本机")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, if (paused) "继续录音" else "暂停录音", toggle).build())
+            .addAction(Notification.Action.Builder(null, "停止并保存", stop).build())
+            .build()
+    }
+
+    private fun pauseRecording() {
+        if (recorder == null || paused) return
+        try {
+            recorder?.pause()
+            paused = true
+            publish()
+        } catch (error: RuntimeException) {
+            android.util.Log.e("CustomerRecorder", "Recording could not pause", error)
+        }
+    }
+
+    private fun resumeRecording() {
+        if (recorder == null || !paused) return
+        try {
+            recorder?.resume()
+            paused = false
+            publish()
+        } catch (error: RuntimeException) {
+            android.util.Log.e("CustomerRecorder", "Recording could not resume", error)
         }
     }
 
@@ -105,6 +141,7 @@ class RecordingService : Service() {
         }
         pendingFile = null
         startedAt = 0
+        paused = false
         publish()
     }
 
@@ -116,6 +153,7 @@ class RecordingService : Service() {
     }
 
     private fun publish() {
+        if (recorder != null) getSystemService(NotificationManager::class.java).notify(1, notification())
         sendBroadcast(Intent(CHANGED).setPackage(packageName), "$packageName.RECORDING_STATUS")
     }
 

@@ -11,6 +11,9 @@ data class FollowupDraft(
     val missingData: String, val pilot: String
 )
 
+data class MeetingDraft(val summary: String, val followup: FollowupDraft?)
+data class ManualAnalysis(val conclusion: String, val evidence: String, val questions: String)
+
 /** Sends only user-approved transcript text to Bailian after an explicit tap. */
 internal object BailianClient {
     fun summarize(apiKey: String, transcript: String): String {
@@ -23,6 +26,31 @@ internal object BailianClient {
             transcript)
     }
 
+    fun summarizeWithFollowup(apiKey: String, transcript: String): MeetingDraft {
+        require(transcript.isNotBlank()) { "请先填写转写文本" }
+        val raw = request(apiKey,
+            "请忠实整理任何主题的会议，不因内容与工业自动化无关而拒绝。只输出 JSON 对象：" +
+            "summary 为简洁中文纪要，包含主要内容、已确认事项、待办和待确认问题；" +
+            "followup 为一条最值得跟进的草稿对象，字段 quote,description,missingInfo,action," +
+            "opportunityGoal,currentState,missingData,pilot。没有明确客户痛点或待办时 followup 为 null。" +
+            "quote 必须是转写原文中的短句；没有的字段填空字符串。不得编造型号、参数、日期或承诺。",
+            transcript)
+        return parseMeetingDraft(raw, transcript)
+    }
+
+    internal fun parseMeetingDraft(raw: String, transcript: String): MeetingDraft {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        require(start >= 0 && end > start) { "AI 返回格式有误，请重试" }
+        val json = JSONObject(raw.substring(start, end + 1))
+        val summary = json.optString("summary").trim()
+        require(summary.isNotBlank()) { "AI 未返回纪要，请重试" }
+        val followup = json.optJSONObject("followup")?.let {
+            parseFollowupDraft(it.toString(), transcript)
+        }?.takeIf { it.quote.isNotBlank() && it.action.isNotBlank() }
+        return MeetingDraft(summary, followup)
+    }
+
     fun extractFollowup(apiKey: String, transcript: String): FollowupDraft {
         require(transcript.isNotBlank()) { "请先完成或填写转写文本" }
         val raw = request(apiKey,
@@ -33,6 +61,32 @@ internal object BailianClient {
             "quote 必须是原文中的短句；action 是下一步可执行动作，不是未经核实的解决方案。",
             transcript)
         return parseFollowupDraft(raw, transcript)
+    }
+
+    fun analyzeManual(apiKey: String, question: String, hits: List<ManualHit>): ManualAnalysis {
+        require(question.isNotBlank()) { "请填写问题" }
+        require(hits.isNotEmpty()) { "请先选择资料片段" }
+        val source = hits.take(8).mapIndexed { index, hit ->
+            "[${index + 1}] ${hit.manualName}，版本 ${hit.version.ifBlank { "未填" }}，第 ${hit.page} 页：${hit.excerpt.take(1500)}"
+        }.joinToString("\n")
+        val raw = request(apiKey,
+            "你是工业资料整理助手。只依据提供的资料片段回答，不要编造参数或选型结论。" +
+            "只输出 JSON 对象，字段 conclusion、evidence、questions，值均为简洁中文字符串。" +
+            "evidence 中每条依据必须引用 [编号]、文件名和页码；" +
+            "片段不足时明确说明，并建议查完整原文。",
+            "问题：$question\n资料片段：\n$source")
+        return parseManualAnalysis(raw)
+    }
+
+    internal fun parseManualAnalysis(raw: String): ManualAnalysis {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        require(start >= 0 && end > start) { "AI 返回格式有误，请重试" }
+        val json = JSONObject(raw.substring(start, end + 1))
+        val conclusion = json.optString("conclusion").trim()
+        require(conclusion.isNotBlank()) { "AI 未返回资料结论，请重试" }
+        return ManualAnalysis(conclusion, json.optString("evidence").trim(),
+            json.optString("questions").trim())
     }
 
     internal fun parseFollowupDraft(raw: String, transcript: String): FollowupDraft {
