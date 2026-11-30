@@ -1,4 +1,4 @@
-# CustomerRecorder 工业 AI 助手
+# 同源AI助手（CustomerRecorder）
 
 安卓应用包含本地客户档案、会议录音、锁屏继续录音、录音历史、回放，以及与录音关联的客户、转写文本和会议纪要编辑。「跟进」页支持客户原话、痛点、待办、处理结果和数字化线索；「资料」页支持文字版 PDF/TXT 手册导入与本机分类及关键词检索。客户档案保存在应用私有 SQLite 数据库中，录音以 M4A 格式保存在应用私有目录。内置 SenseVoice 离线模型，点击「本机离线转写」只在手机处理录音，不上传。模型约 229 MB，安装包较大；专业术语、型号和数字仍需人工核对。模型与安卓推理框架来源：[SenseVoice](https://github.com/QwenAudio/SenseVoice)、[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)。
 

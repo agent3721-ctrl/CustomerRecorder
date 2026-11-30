@@ -287,7 +287,7 @@ class MainActivity : ComponentActivity() {
                     topBar = {
                         Surface(color = Color.White, shadowElevation = 2.dp) {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
-                                Text("工业 AI 助手", style = MaterialTheme.typography.titleLarge,
+                                Text("同源AI助手", style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold)
                                 Text("客户会议工作台", style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -157,7 +157,7 @@ class KnowledgeDatabase(private val context: Context) :
                     val end = (at + 135).coerceAtMost(text.length)
                     add(KnowledgeQuery.score(text, name, terms) to ManualHit(cursor.getLong(0),
                         name, cursor.getString(2), cursor.getInt(3),
-                        text.substring(start, end).replace(Regex("\\s+"), " "))))
+                        text.substring(start, end).replace(Regex("\\s+"), " ")))
                 }
             }
         }
