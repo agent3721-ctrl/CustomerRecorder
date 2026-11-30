@@ -57,6 +57,9 @@ class RecordingService : Service() {
             activeRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
             activeRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             activeRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            activeRecorder.setAudioChannels(1)
+            activeRecorder.setAudioSamplingRate(16000)
+            activeRecorder.setAudioEncodingBitRate(64000)
             activeRecorder.setOutputFile(file.absolutePath)
             activeRecorder.setOnErrorListener { _, _, _ -> stopRecording(); stopSelf() }
             activeRecorder.prepare()

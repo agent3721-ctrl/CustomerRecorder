@@ -54,7 +54,8 @@ object SenseVoiceTranscriber {
                 var inputDone = false
                 var outputDone = false
                 val info = MediaCodec.BufferInfo()
-                val duration = format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1)
+                val duration = if (format.containsKey(MediaFormat.KEY_DURATION))
+                    format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1) else 0L
                 while (!outputDone) {
                     if (!inputDone) {
                         val index = decoder.dequeueInputBuffer(10_000)
@@ -93,7 +94,9 @@ object SenseVoiceTranscriber {
                             val pcm = ByteArray(info.size)
                             output.get(pcm)
                             chunker!!.accept(pcm) { samples -> decode(samples) }
-                            progress("SenseVoice 转写中：${(info.presentationTimeUs * 100 / duration).coerceIn(0, 100)}%")
+                            progress(if (duration > 0)
+                                "SenseVoice 转写中：${(info.presentationTimeUs * 100 / duration).coerceIn(0, 100)}%"
+                                else "SenseVoice 转写中：已处理 ${info.presentationTimeUs / 1_000_000} 秒")
                         }
                         decoder.releaseOutputBuffer(index, false)
                         outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -116,7 +119,7 @@ object SenseVoiceTranscriber {
 internal class PcmChunker(private val sourceRate: Int, private val channels: Int,
     chunkSeconds: Int = 30) {
     init {
-        require(sourceRate >= 16000 && channels in 1..2 && chunkSeconds > 0) {
+        require(sourceRate in 8000..192000 && channels in 1..2 && chunkSeconds > 0) {
             "暂不支持该录音的采样率或声道数" }
     }
     private val chunk = FloatArray(16000 * chunkSeconds)
@@ -124,6 +127,17 @@ internal class PcmChunker(private val sourceRate: Int, private val channels: Int
     private var phase = 0
     private var sum = 0f
     private var count = 0
+    private var sourceFrames = 0L
+    private var outputFrames = 0L
+    private var previous = 0f
+
+    private fun emit(value: Float, onChunk: (FloatArray) -> Unit) {
+        chunk[used++] = value
+        if (used == chunk.size) {
+            onChunk(chunk.copyOf())
+            used = 0
+        }
+    }
 
     fun accept(pcm: ByteArray, onChunk: (FloatArray) -> Unit) {
         val frameBytes = channels * 2
@@ -135,23 +149,40 @@ internal class PcmChunker(private val sourceRate: Int, private val channels: Int
                     (pcm[offset].toInt() and 0xff)).toShort()
                 mono += value / 32768f
             }
-            sum += mono / channels
+            mono /= channels
+            if (sourceRate < 16000) {
+                val current = sourceFrames
+                while (outputFrames.toDouble() * sourceRate / 16000.0 <= current) {
+                    val position = outputFrames.toDouble() * sourceRate / 16000.0
+                    val fraction = (position - (current - 1)).coerceIn(0.0, 1.0).toFloat()
+                    emit(if (current == 0L) mono else previous + (mono - previous) * fraction,
+                        onChunk)
+                    outputFrames++
+                }
+                previous = mono
+                sourceFrames++
+                continue
+            }
+            sum += mono
             count++
             phase += 16000
             if (phase >= sourceRate) {
-                chunk[used++] = sum / count
+                emit(sum / count, onChunk)
                 phase -= sourceRate
                 sum = 0f
                 count = 0
-                if (used == chunk.size) {
-                    onChunk(chunk.copyOf())
-                    used = 0
-                }
             }
         }
     }
 
     fun finish(onChunk: (FloatArray) -> Unit) {
+        if (sourceRate < 16000 && sourceFrames > 0) {
+            val expected = (sourceFrames * 16000 + sourceRate - 1) / sourceRate
+            while (outputFrames < expected) {
+                emit(previous, onChunk)
+                outputFrames++
+            }
+        }
         if (used > 0) onChunk(chunk.copyOf(used))
         used = 0
     }

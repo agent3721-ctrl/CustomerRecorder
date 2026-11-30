@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
             }
             var customerName by remember { mutableStateOf("") }
             var customerCompany by remember { mutableStateOf("") }
+            var showCreateCustomer by remember { mutableStateOf(false) }
             var customerPhone by remember { mutableStateOf("") }
             var officeAddress by remember { mutableStateOf("") }
             var siteAddress by remember { mutableStateOf("") }
@@ -539,6 +540,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             ) { Text("本机离线转写") }
                             if (localProgress.isNotBlank()) Text(localProgress)
+                            if (meetingError != null && localProgress.isBlank())
+                                Text(meetingError.orEmpty(), color = MaterialTheme.colorScheme.primary)
                             Text("录音只在本机处理。生成纪要前，请先核对产品型号和数字。",
                                 style = MaterialTheme.typography.bodySmall)
                             Spacer(Modifier.height(8.dp))
@@ -631,6 +634,10 @@ class MainActivity : ComponentActivity() {
                         Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp)) {
                                 Text("数据备份", style = MaterialTheme.typography.titleMedium)
+                                OutlinedButton(onClick = { showCreateCustomer = !showCreateCustomer },
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (showCreateCustomer) "收起创建客户" else "创建客户")
+                                }
                                 Text("手动保存客户、纪要和录音到 ZIP 文件；文件由你保管，包含客户隐私。",
                                     style = MaterialTheme.typography.bodySmall)
                                 Row {
@@ -644,6 +651,7 @@ class MainActivity : ComponentActivity() {
                                 backupStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             }
                         }
+                        if (showCreateCustomer) {
                         Spacer(Modifier.height(18.dp))
                         OutlinedTextField(value = customerCompany, onValueChange = { customerCompany = it }, label = { Text("公司名称 *") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = customerName, onValueChange = { customerName = it }, label = { Text("主要联系人") }, modifier = Modifier.fillMaxWidth())
@@ -667,8 +675,10 @@ class MainActivity : ComponentActivity() {
                                 officeAddress = ""; siteAddress = ""; customerDepartment = ""
                                 customerTitle = ""; customerEmail = ""; customerWechat = ""
                                 customerError = "公司档案已保存"
+                                showCreateCustomer = false
                             } catch (e: Exception) { customerError = e.message ?: "保存失败" }
                         }) { Text("保存客户") }
+                        }
                         customerError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         Spacer(Modifier.height(20.dp))
                         Text("已保存公司", style = MaterialTheme.typography.titleLarge,

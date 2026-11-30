@@ -53,6 +53,8 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
             it.action, it.owner.ifBlank { "我" }, it.dueDate)
     }) }
     var message by remember { mutableStateOf<String?>(null) }
+    var showManualFollowup by remember { mutableStateOf(false) }
+    var showOpportunity by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var finishingTask by remember { mutableStateOf<FollowupTask?>(null) }
     var taskResult by remember { mutableStateOf("") }
@@ -163,7 +165,13 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     }
 
     Spacer(Modifier.height(16.dp))
-    Text("新增痛点与待办", style = MaterialTheme.typography.titleLarge)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp)) {
+    TextButton(onClick = { showManualFollowup = !showManualFollowup },
+        modifier = Modifier.fillMaxWidth()) {
+        Text(if (showManualFollowup) "新增痛点与待办  ·  收起" else "新增痛点与待办  ·  展开")
+    }
+    if (showManualFollowup) {
     OutlinedTextField(quote, { quote = it }, label = { Text("客户原话 *") },
         modifier = Modifier.fillMaxWidth(), minLines = 2)
     OutlinedTextField(description, { description = it }, label = { Text("观察到的痛点 *") },
@@ -188,10 +196,19 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
             android.widget.Toast.makeText(context, "待办保存成功", android.widget.Toast.LENGTH_SHORT).show()
         }.onFailure { message = it.message ?: "保存失败" }
     }, modifier = Modifier.fillMaxWidth()) { Text("确认并保存痛点与待办") }
+    }
+        }
+    }
     message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
 
-    Spacer(Modifier.height(20.dp))
-    Text("数字化机会（可选）", style = MaterialTheme.typography.titleLarge)
+    Spacer(Modifier.height(12.dp))
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp)) {
+    TextButton(onClick = { showOpportunity = !showOpportunity },
+        modifier = Modifier.fillMaxWidth()) {
+        Text(if (showOpportunity) "数字化机会（可选） · 收起" else "数字化机会（可选） · 展开")
+    }
+    if (showOpportunity) {
     Text("有明确改善目标时再保存，线索不等于项目承诺。",
         style = MaterialTheme.typography.bodySmall)
     OutlinedTextField(goal, { goal = it }, label = { Text("客户希望改善的指标或目标") },
@@ -209,6 +226,9 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
                 refresh++; message = "数字化机会已保存为线索"
             }.onFailure { message = it.message ?: "保存失败" }
     }, modifier = Modifier.fillMaxWidth()) { Text("保存数字化线索") }
+    }
+        }
+    }
 
     Spacer(Modifier.height(20.dp))
     Text("未完成待办", style = MaterialTheme.typography.titleLarge)
