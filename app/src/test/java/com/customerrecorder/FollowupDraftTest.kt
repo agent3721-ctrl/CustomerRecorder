@@ -7,6 +7,24 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class FollowupDraftTest {
+    @Test fun acceptsOlderSingleDraftFormatWithoutLosingSummary() {
+        val source = "请提供电机清单"
+        val raw = """{"summary":"客户需要产品资料","followup":{
+            "quote":"请提供电机清单","description":"客户索取资料",
+            "missingInfo":"电机范围","action":"提供电机清单"}}"""
+        val result = BailianClient.parseMeetingDraft(raw, source)
+        assertEquals("客户需要产品资料", result.summary)
+        assertEquals("提供电机清单", result.followups.single().action)
+    }
+
+    @Test fun showsReviewableActionsWhenModelOnlyReturnsSummary() {
+        val raw = """{"summary":"主要内容：讨论电机。\n待办：\n- 提供电机清单\n- 核对驱动器参数\n待确认问题：型号未定","followups":[]}"""
+        val result = BailianClient.parseMeetingDraft(raw, "客户询问电机和驱动器")
+        assertEquals(2, result.followups.size)
+        assertEquals("提供电机清单", result.followups[0].action)
+        assertTrue(result.followups.none { it.quote.isNotBlank() })
+    }
+
     @Test fun meetingDraftKeepsSummaryAndOnlyTranscriptBackedFollowup() {
         val source = "电机扭矩不够，请帮我查型号。"
         val raw = """{"summary":"客户反映电机扭矩不足。待办：查型号。",

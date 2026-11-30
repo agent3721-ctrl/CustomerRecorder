@@ -33,6 +33,7 @@ internal object BailianClient {
             "summary 为简洁中文纪要，包含主要内容、已确认事项、待办和待确认问题；" +
             "followups 为待办草稿数组，最多 8 条，每条字段 quote,description,missingInfo,action," +
             "opportunityGoal,currentState,missingData,pilot,owner,dueDate。没有明确待办时为空数组。" +
+            "客户询问资料、参数或开发能力时，可提出需人工确认的回复动作，不必已有承诺。" +
             "quote 必须是转写原文中的短句；没有的字段填空字符串。不得编造型号、参数、日期或承诺。",
             transcript)
         return parseMeetingDraft(raw, transcript)
@@ -45,11 +46,36 @@ internal object BailianClient {
         val json = JSONObject(raw.substring(start, end + 1))
         val summary = json.optString("summary").trim()
         require(summary.isNotBlank()) { "AI 未返回纪要，请重试" }
-        val array = json.optJSONArray("followups") ?: JSONArray()
+        val array = json.optJSONArray("followups") ?: JSONArray().apply {
+            json.optJSONObject("followup")?.let { put(it) }
+        }
         val followups = (0 until minOf(array.length(), 8)).mapNotNull { index ->
             array.optJSONObject(index)?.let { parseFollowupDraft(it.toString(), transcript) }
         }.filter { it.action.isNotBlank() }
-        return MeetingDraft(summary, followups)
+        return MeetingDraft(summary, if (followups.isNotEmpty()) followups else summaryActionDrafts(summary))
+    }
+
+    internal fun summaryActionDrafts(summary: String): List<FollowupDraft> {
+        var inActions = false
+        val actions = mutableListOf<String>()
+        summary.lines().forEach { raw ->
+            val line = raw.trim().trimStart('#', '*', ' ')
+            if (line.startsWith("待办") || line.startsWith("行动项")) {
+                inActions = true
+                val afterColon = line.substringAfter('：', "").trim()
+                if (afterColon.isNotBlank() && afterColon != "未提及") actions.add(afterColon)
+            } else if (inActions && (line.startsWith("待确认") || line.startsWith("未提及") ||
+                    line.startsWith("设备") || line.startsWith("主要内容"))) {
+                inActions = false
+            } else if (inActions && line.isNotBlank()) {
+                val action = line.replace(Regex("^[-•*\\d.、)\\s]+"), "").trim()
+                if (action.isNotBlank() && action != "未提及") actions.add(action)
+            }
+        }
+        return actions.take(8).map { action ->
+            FollowupDraft("", "AI 从纪要整理，需核对客户原话", "", action,
+                "", "", "", "")
+        }
     }
 
     fun extractFollowups(apiKey: String, transcript: String): List<FollowupDraft> {

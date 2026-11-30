@@ -112,6 +112,8 @@ class MainActivity : ComponentActivity() {
             var customerEmail by remember { mutableStateOf("") }
             var customerWechat by remember { mutableStateOf("") }
             var customerSearch by remember { mutableStateOf("") }
+            var selectedArchiveCompanyId by remember { mutableStateOf<Long?>(null) }
+            var showContactForm by remember { mutableStateOf(false) }
             var meetingCustomerSearch by remember { mutableStateOf("") }
             var extraContactName by remember { mutableStateOf("") }
             var extraContactPhone by remember { mutableStateOf("") }
@@ -344,8 +346,9 @@ class MainActivity : ComponentActivity() {
                                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.SpaceBetween) {
                                     TextButton(onClick = {
+                                        if (selectedFile?.absolutePath != file.absolutePath)
+                                            followupDrafts = emptyList()
                                         selectedFile = file
-                                        followupDrafts = emptyList()
                                         val meeting = database.meetingForAudio(file.absolutePath)
                                         meetingTitle = meeting?.title ?: "纪要_" +
                                             java.text.SimpleDateFormat("yyyy-MM-dd_HH:mm", java.util.Locale.CHINA)
@@ -525,9 +528,9 @@ class MainActivity : ComponentActivity() {
                                         runOnUiThread {
                                             result.onSuccess {
                                                 summary = it.summary
-                                                followupDrafts = it.followups
+                                                if (it.followups.isNotEmpty()) followupDrafts = it.followups
                                                 meetingError = if (it.followups.isEmpty())
-                                                    "纪要已生成；未找到有原文依据的待办草稿。请检查并保存纪要"
+                                                    "纪要已生成，但本次没有新待办草稿；已有草稿未清除。请检查转写原文"
                                                 else "纪要及 ${it.followups.size} 条待办草稿已生成。请到「跟进」确认"
                                             }
                                                 .onFailure { meetingError = it.message ?: "生成失败" }
@@ -540,7 +543,7 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = !generating && transcript.isNotBlank() &&
-                                    bailianKey.isNotBlank() && selectedCustomerId != null,
+                                    bailianKey.isNotBlank(),
                                 onClick = {
                                     generating = true
                                     meetingError = "正在从转写文本提取跟进草稿；只发送文字到百炼"
@@ -550,9 +553,11 @@ class MainActivity : ComponentActivity() {
                                         }
                                         runOnUiThread {
                                             result.onSuccess {
-                                                followupDrafts = it
-                                                currentTab = 3
-                                                meetingError = "请核对草稿后再保存"
+                                                if (it.isNotEmpty()) {
+                                                    followupDrafts = it
+                                                    currentTab = 3
+                                                    meetingError = "已生成 ${it.size} 条草稿，请核对后保存"
+                                                } else meetingError = "本次未提取到待办，已有草稿未清除"
                                             }.onFailure { meetingError = it.message ?: "提取失败" }
                                             generating = false
                                         }
@@ -577,11 +582,10 @@ class MainActivity : ComponentActivity() {
                             }) { Text("保存纪要") }
                             if (followupDrafts.isNotEmpty()) Button(
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = selectedCustomerId != null,
                                 onClick = { currentTab = 3 }
                             ) { Text("前往跟进，确认并保存待办") }
                             if (followupDrafts.isNotEmpty() && selectedCustomerId == null)
-                                Text("请先在上方选择客户，才能保存待办草稿。")
+                                Text("进入跟进页后选择公司，草稿会保留。")
                             meetingError?.let {
                                 Text(it, color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(top = 8.dp))
@@ -646,49 +650,67 @@ class MainActivity : ComponentActivity() {
                                 customer.name.contains(customerSearch, true) ||
                                 contactsByCompany[customer.id].orEmpty().any { it.name.contains(customerSearch, true) }
                         }.forEach { customer ->
-                            Card(modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                                shape = RoundedCornerShape(18.dp)) {
+                            Surface(onClick = { selectedArchiveCompanyId = customer.id; showContactForm = false },
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selectedArchiveCompanyId == customer.id)
+                                    MaterialTheme.colorScheme.primaryContainer else Color.White) {
+                                Row(Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = selectedArchiveCompanyId == customer.id,
+                                        onClick = { selectedArchiveCompanyId = customer.id; showContactForm = false })
+                                    Column {
+                                        Text(customer.company, style = MaterialTheme.typography.titleMedium)
+                                        Text("${contactsByCompany[customer.id].orEmpty().size} 位联系人",
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                        customers.firstOrNull { it.id == selectedArchiveCompanyId }?.let { selected ->
+                            Card(Modifier.fillMaxWidth().padding(top = 14.dp)) {
                                 Column(Modifier.padding(16.dp)) {
-                                    Text(customer.company, style = MaterialTheme.typography.titleMedium)
-                                    contactsByCompany[customer.id].orEmpty().forEach { contact ->
-                                        Text("${contact.name}${contact.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}  ${contact.phone}")
+                                    Text(selected.company, style = MaterialTheme.typography.titleLarge)
+                                    if (selected.officeAddress.isNotBlank()) Text("公司地址：${selected.officeAddress}")
+                                    if (selected.siteAddress.isNotBlank()) Text("项目现场：${selected.siteAddress}")
+                                    contactsByCompany[selected.id].orEmpty().forEach { contact ->
+                                        Text("${contact.name} · ${contact.title} · ${contact.phone}")
                                     }
-                                    if (customer.officeAddress.isNotBlank()) Text("公司地址：${customer.officeAddress}")
-                                    if (customer.siteAddress.isNotBlank()) Text("项目现场：${customer.siteAddress}")
-                                    if (customer.phone.isNotBlank()) Text(customer.phone)
-                                    if (customer.notes.isNotBlank()) Text(customer.notes)
-                                    TextButton(onClick = { editingCompany = customer }) { Text("编辑公司") }
-                                    if (selectedCustomerId == customer.id) {
-                                        OutlinedTextField(extraContactName, { extraContactName = it },
-                                            label = { Text("新增联系人姓名") })
-                                        OutlinedTextField(extraContactTitle, { extraContactTitle = it },
-                                            label = { Text("职务") })
-                                        OutlinedTextField(extraContactPhone, { extraContactPhone = it },
-                                            label = { Text("联系电话") })
-                                        OutlinedTextField(extraContactEmail, { extraContactEmail = it },
-                                            label = { Text("邮箱") })
-                                        OutlinedTextField(extraContactWechat, { extraContactWechat = it },
-                                            label = { Text("微信") })
-                                        TextButton(onClick = {
-                                            runCatching { database.addContact(customer.id, extraContactName,
-                                                extraContactTitle, extraContactPhone,
-                                                extraContactEmail, extraContactWechat) }
-                                                .onSuccess {
-                                                    extraContactName = ""; extraContactTitle = ""
-                                                    extraContactPhone = ""; extraContactEmail = ""
-                                                    extraContactWechat = ""; customers = database.listCustomers()
-                                                    contactsRefresh++
-                                                    customerError = "联系人已保存"
-                                                }.onFailure { customerError = it.message ?: "保存失败" }
-                                        }) { Text("保存联系人") }
+                                    if (selected.notes.isNotBlank()) Text("备注：${selected.notes}")
+                                    Row {
+                                        Button(onClick = { editingCompany = selected }) { Text("编辑公司") }
+                                        Spacer(Modifier.width(8.dp))
+                                        OutlinedButton(onClick = {
+                                            selectedCustomerId = selected.id
+                                            currentTab = 3
+                                        }) { Text("查看跟进") }
                                     }
-                                    TextButton(onClick = { selectedCustomerId = if (selectedCustomerId == customer.id) null else customer.id }) {
-                                        Text("${if (selectedCustomerId == customer.id) "收起" else "添加联系人"}") }
-                                    TextButton(onClick = {
-                                        selectedCustomerId = customer.id
-                                        followupDrafts = emptyList()
-                                        currentTab = 3
-                                    }) { Text("查看跟进") }
+                                    TextButton(onClick = { showContactForm = !showContactForm }) {
+                                        Text(if (showContactForm) "收起联系人表单" else "添加联系人")
+                                    }
+                                    if (showContactForm) {
+                                    OutlinedTextField(extraContactName, { extraContactName = it },
+                                        label = { Text("联系人姓名") })
+                                    OutlinedTextField(extraContactTitle, { extraContactTitle = it },
+                                        label = { Text("职务") })
+                                    OutlinedTextField(extraContactPhone, { extraContactPhone = it },
+                                        label = { Text("联系电话") })
+                                    OutlinedTextField(extraContactEmail, { extraContactEmail = it },
+                                        label = { Text("邮箱") })
+                                    OutlinedTextField(extraContactWechat, { extraContactWechat = it },
+                                        label = { Text("微信") })
+                                    Button(onClick = {
+                                        runCatching { database.addContact(selected.id, extraContactName,
+                                            extraContactTitle, extraContactPhone,
+                                            extraContactEmail, extraContactWechat) }
+                                            .onSuccess {
+                                                extraContactName = ""; extraContactTitle = ""
+                                                extraContactPhone = ""; extraContactEmail = ""
+                                                extraContactWechat = ""; contactsRefresh++
+                                                customerError = "联系人已保存"
+                                            }.onFailure { customerError = it.message ?: "保存失败" }
+                                    }) { Text("保存联系人") }
+                                    }
                                 }
                             }
                         }

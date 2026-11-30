@@ -67,14 +67,15 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
                     customerId = customer.id
                     onCustomerSelected(customer.id)
                     message = null
-                    clearDraft()
                 },
                 label = { Text(customer.company) })
             Spacer(Modifier.width(8.dp))
         }
     }
     if (customerId == null) {
-        Text("请先在「客户」页建立或选择客户")
+        Text(if (editors.isNotEmpty())
+            "已保留 ${editors.size} 条待办草稿。请先在上方选择公司，草稿不会被清除。"
+            else "请先在「客户」页建立或选择公司")
         return
     }
     val chosenId = customerId ?: return
@@ -160,7 +161,6 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
             database.createIssueAndTask(chosenId, quote, description, missingInfo,
                 sourceAudio, action, owner, dueDate)
         }.onSuccess {
-            clearDraft()
             quote = ""; description = ""; missingInfo = ""; action = ""; dueDate = ""
             refresh++; message = "痛点和待办已保存"
             android.widget.Toast.makeText(context, "待办保存成功", android.widget.Toast.LENGTH_SHORT).show()
