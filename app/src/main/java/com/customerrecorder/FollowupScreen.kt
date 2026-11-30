@@ -8,11 +8,28 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import java.time.LocalDate
 
 /** Customer facts are saved only after the user reviews and confirms these fields. */
 private data class DraftEditor(val selected: Boolean, val quote: String,
     val description: String, val missingInfo: String, val action: String,
     val owner: String, val dueDate: String)
+
+@Composable
+private fun DueDatePicker(value: String, onChange: (String) -> Unit) {
+    val context = LocalContext.current
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(if (value.isBlank()) "截止日期：未设置" else "截止日期：$value",
+            modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+            val initial = runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now())
+            android.app.DatePickerDialog(context, { _, year, month, day ->
+                onChange(LocalDate.of(year, month + 1, day).toString())
+            }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+        }) { Text("选择日期") }
+        if (value.isNotBlank()) TextButton(onClick = { onChange("") }) { Text("清除") }
+    }
+}
 
 @Composable
 fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
@@ -114,8 +131,7 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
                         label = { Text("下一步动作 *") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(item.owner, { update(item.copy(owner = it)) },
                         label = { Text("负责人 *") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(item.dueDate, { update(item.copy(dueDate = it)) },
-                        label = { Text("截止日 YYYY-MM-DD") }, modifier = Modifier.fillMaxWidth())
+                    DueDatePicker(item.dueDate) { update(item.copy(dueDate = it)) }
                 }
             }
         }
@@ -160,9 +176,8 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
         OutlinedTextField(owner, { owner = it }, label = { Text("负责人 *") },
             modifier = Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
-        OutlinedTextField(dueDate, { dueDate = it }, label = { Text("截止日 YYYY-MM-DD") },
-            modifier = Modifier.weight(1.5f))
     }
+    DueDatePicker(dueDate) { dueDate = it }
     Button(onClick = {
         runCatching {
             database.createIssueAndTask(chosenId, quote, description, missingInfo,
