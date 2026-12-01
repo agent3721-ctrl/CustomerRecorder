@@ -171,14 +171,33 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
         })
     }
 
-    fun updateCompany(id: Long, company: String, officeAddress: String,
-        siteAddress: String, notes: String) {
-        require(company.isNotBlank()) { "请填写公司名称" }
-        val count = writableDatabase.update("customers", ContentValues().apply {
-            put("company", company.trim()); put("office_address", officeAddress.trim())
-            put("site_address", siteAddress.trim()); put("notes", notes.trim())
-        }, "id=?", arrayOf(id.toString()))
-        check(count == 1) { "公司档案不存在" }
+    fun updateCompany(customer: Customer) {
+        require(customer.company.isNotBlank()) { "请填写公司名称" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val count = db.update("customers", ContentValues().apply {
+                put("name", customer.name.trim()); put("company", customer.company.trim())
+                put("phone", customer.phone.trim()); put("notes", customer.notes.trim())
+                put("office_address", customer.officeAddress.trim())
+                put("site_address", customer.siteAddress.trim())
+                put("department", customer.department.trim()); put("title", customer.title.trim())
+                put("email", customer.email.trim()); put("wechat", customer.wechat.trim())
+            }, "id=?", arrayOf(customer.id.toString()))
+            check(count == 1) { "公司档案不存在" }
+            val primary = listContacts(customer.id).firstOrNull()
+            if (primary != null) {
+                db.update("contacts", ContentValues().apply {
+                    put("name", customer.name.trim()); put("title", customer.title.trim())
+                    put("phone", customer.phone.trim()); put("email", customer.email.trim())
+                    put("wechat", customer.wechat.trim())
+                }, "id=?", arrayOf(primary.id.toString()))
+            } else if (customer.name.isNotBlank()) {
+                addContact(customer.id, customer.name, customer.title, customer.phone,
+                    customer.email, customer.wechat)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     fun listContacts(customerId: Long): List<Contact> = buildList {

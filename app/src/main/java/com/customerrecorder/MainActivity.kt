@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
+import android.media.MediaMetadataRetriever
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,6 +23,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -84,6 +87,7 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) action()
         else { onGranted = action; permission.launch(Manifest.permission.RECORD_AUDIO) }
     }
+    @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -205,7 +209,55 @@ class MainActivity : ComponentActivity() {
             var generating by remember { mutableStateOf(false) }
             var localProgress by remember { mutableStateOf("") }
             var followupDrafts by remember { mutableStateOf<List<FollowupDraft>>(emptyList()) }
+            var draftSourceAudio by remember { mutableStateOf<String?>(null) }
             var currentTab by remember { mutableIntStateOf(0) }
+            fun openMeeting(file: File) {
+                if (selectedFile?.absolutePath != file.absolutePath) {
+                    followupDrafts = emptyList()
+                    draftSourceAudio = null
+                }
+                selectedFile = file
+                val meeting = database.meetingForAudio(file.absolutePath)
+                meetingTitle = meeting?.title ?: "纪要_" +
+                    java.text.SimpleDateFormat("yyyy-MM-dd_HH:mm", java.util.Locale.CHINA)
+                        .format(java.util.Date(file.lastModified()))
+                transcript = meeting?.transcript.orEmpty()
+                summary = meeting?.summary.orEmpty()
+                selectedCustomerId = meeting?.customerId
+                meetingError = null
+                localProgress = ""
+                currentTab = 1
+            }
+            fun togglePlayback(file: File) {
+                try {
+                    if (playingFile == file.absolutePath && player != null) {
+                        if (playbackPaused) player?.start() else player?.pause()
+                        playbackPaused = !playbackPaused
+                    } else {
+                        player?.release()
+                        player = MediaPlayer().apply {
+                            setDataSource(file.absolutePath)
+                            setOnCompletionListener { completed ->
+                                completed.release()
+                                player = null
+                                playingFile = null
+                                playbackPaused = false
+                            }
+                            prepare()
+                            start()
+                        }
+                        playingFile = file.absolutePath
+                        playbackPaused = false
+                    }
+                    recordingActionError = null
+                } catch (error: Exception) {
+                    player?.release()
+                    player = null
+                    playingFile = null
+                    playbackPaused = false
+                    recordingActionError = "播放失败：${error.message ?: "录音文件无法读取"}"
+                }
+            }
             val accent = Color(0xFF146B66)
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -222,20 +274,33 @@ class MainActivity : ComponentActivity() {
                         title = { Text("编辑公司档案") },
                         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                             OutlinedTextField(item.company, { editingCompany = item.copy(company = it) },
-                                label = { Text("公司名称") })
+                                label = { Text("公司名称 *") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(item.name, { editingCompany = item.copy(name = it) },
+                                label = { Text("主要联系人") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(item.title, { editingCompany = item.copy(title = it) },
+                                label = { Text("职务") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(item.department,
+                                { editingCompany = item.copy(department = it) },
+                                label = { Text("部门") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(item.phone, { editingCompany = item.copy(phone = it) },
+                                label = { Text("联系电话") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(item.email, { editingCompany = item.copy(email = it) },
+                                label = { Text("邮箱") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(item.wechat, { editingCompany = item.copy(wechat = it) },
+                                label = { Text("微信") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(item.officeAddress,
                                 { editingCompany = item.copy(officeAddress = it) },
-                                label = { Text("公司地址") })
+                                label = { Text("公司地址") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(item.siteAddress,
                                 { editingCompany = item.copy(siteAddress = it) },
-                                label = { Text("项目现场地址") })
+                                label = { Text("项目现场地址") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(item.notes, { editingCompany = item.copy(notes = it) },
-                                label = { Text("备注") })
+                                label = { Text("需求与备注") }, modifier = Modifier.fillMaxWidth())
                         } },
                         confirmButton = { TextButton(onClick = {
-                            runCatching { database.updateCompany(item.id, item.company,
-                                item.officeAddress, item.siteAddress, item.notes) }
-                                .onSuccess { customers = database.listCustomers(); editingCompany = null
+                            runCatching { database.updateCompany(item) }
+                                .onSuccess { customers = database.listCustomers(); contactsRefresh++
+                                    editingCompany = null
                                     customerError = "公司档案已更新" }
                                 .onFailure { customerError = it.message ?: "更新失败" }
                         }) { Text("保存修改") } },
@@ -300,7 +365,17 @@ class MainActivity : ComponentActivity() {
                             listOf("录音", "纪要", "客户", "跟进", "资料").forEachIndexed { index, label ->
                                 NavigationBarItem(
                                     selected = currentTab == index,
-                                    onClick = { currentTab = index },
+                                    onClick = {
+                                        if (index == 1 && currentTab != 1) {
+                                            selectedFile = null
+                                            meetingTitle = ""
+                                            transcript = ""
+                                            summary = ""
+                                            meetingError = null
+                                            localProgress = ""
+                                        }
+                                        currentTab = index
+                                    },
                                     icon = { Text(listOf("录", "记", "客", "办", "书")[index]) },
                                     label = { Text(label) }
                                 )
@@ -359,86 +434,53 @@ class MainActivity : ComponentActivity() {
                         recordingActionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         Column {
                             files.forEach { file ->
+                                var menuExpanded by remember(file.absolutePath) { mutableStateOf(false) }
+                                val duration = remember(file.absolutePath, file.lastModified()) {
+                                    recordingDuration(file)
+                                }
                                 Card(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color.White)
                                 ) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                                    Text(RecordingLabels.displayName(file),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1)
-                                    Text(java.text.DateFormat.getDateTimeInstance(
-                                        java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
-                                    ).format(java.util.Date(file.lastModified())),
-                                        style = MaterialTheme.typography.bodySmall)
-                                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.SpaceBetween) {
-                                    TextButton(onClick = {
-                                        if (selectedFile?.absolutePath != file.absolutePath)
-                                            followupDrafts = emptyList()
-                                        selectedFile = file
-                                        val meeting = database.meetingForAudio(file.absolutePath)
-                                        meetingTitle = meeting?.title ?: "纪要_" +
-                                            java.text.SimpleDateFormat("yyyy-MM-dd_HH:mm", java.util.Locale.CHINA)
-                                                .format(java.util.Date(file.lastModified()))
-                                        transcript = meeting?.transcript.orEmpty()
-                                        summary = meeting?.summary.orEmpty()
-                                        selectedCustomerId = meeting?.customerId
-                                        meetingError = null
-                                        localProgress = ""
-                                        currentTab = 1
-                                    }) { Text("纪要") }
-                                    TextButton(onClick = {
-                                        try {
-                                            if (playingFile == file.absolutePath && player != null) {
-                                                if (playbackPaused) {
-                                                    player?.start()
-                                                    playbackPaused = false
-                                                } else {
-                                                    player?.pause()
-                                                    playbackPaused = true
-                                                }
-                                            } else {
-                                                player?.release()
-                                                player = MediaPlayer().apply {
-                                                    setDataSource(file.absolutePath)
-                                                    setOnCompletionListener { completed ->
-                                                        completed.release()
-                                                        player = null
-                                                        playingFile = null
-                                                        playbackPaused = false
-                                                    }
-                                                    prepare()
-                                                    start()
-                                                }
-                                                playingFile = file.absolutePath
-                                                playbackPaused = false
-                                            }
-                                            recordingActionError = null
-                                        } catch (error: Exception) {
-                                            player?.release()
-                                            player = null
-                                            playingFile = null
-                                            playbackPaused = false
-                                            recordingActionError = "播放失败：${error.message ?: "录音文件无法读取"}"
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f).combinedClickable(
+                                            onClick = { openMeeting(file) },
+                                            onLongClick = { menuExpanded = true })) {
+                                            Text(RecordingLabels.displayName(file),
+                                                style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                            Text(java.text.DateFormat.getDateTimeInstance(
+                                                java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
+                                            ).format(java.util.Date(file.lastModified())) + " · " + duration,
+                                                style = MaterialTheme.typography.bodySmall)
                                         }
-                                    }) { Text(if (playingFile == file.absolutePath)
-                                        if (playbackPaused) "继续" else "暂停" else "播放") }
-                                    if (playingFile == file.absolutePath) TextButton(onClick = {
-                                        player?.release()
-                                        player = null
-                                        playingFile = null
-                                        playbackPaused = false
-                                    }) { Text("停止") }
-                                    TextButton(onClick = {
-                                        renameTarget = file
-                                        renameText = RecordingLabels.displayName(file)
-                                        recordingActionError = null
-                                    }) { Text("改名") }
-                                    TextButton(onClick = { deleteTarget = file }) { Text("删除") }
+                                        TextButton(onClick = { togglePlayback(file) }) {
+                                            Text(if (playingFile == file.absolutePath)
+                                                if (playbackPaused) "继续" else "暂停" else "播放")
+                                        }
+                                        DropdownMenu(expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false }) {
+                                            DropdownMenuItem(text = { Text("打开纪要") }, onClick = {
+                                                menuExpanded = false; openMeeting(file)
+                                            })
+                                            if (playingFile == file.absolutePath) DropdownMenuItem(
+                                                text = { Text("停止播放") }, onClick = {
+                                                    menuExpanded = false
+                                                    player?.release(); player = null
+                                                    playingFile = null; playbackPaused = false
+                                                })
+                                            DropdownMenuItem(text = { Text("改名") }, onClick = {
+                                                menuExpanded = false
+                                                renameTarget = file
+                                                renameText = RecordingLabels.displayName(file)
+                                                recordingActionError = null
+                                            })
+                                            DropdownMenuItem(text = { Text("删除") }, onClick = {
+                                                menuExpanded = false; deleteTarget = file
+                                            })
+                                        }
                                     }
-                                }
                                 }
                             }
                         }
@@ -449,7 +491,7 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(14.dp))
                         if (selectedFile == null) {
                             Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text("先在「录音」页选择一段录音，点击「纪要」。",
+                                Text("请到「录音」页点选录音名称，打开它的转写与纪要。",
                                     modifier = Modifier.padding(20.dp))
                             }
                         }
@@ -561,7 +603,10 @@ class MainActivity : ComponentActivity() {
                                         runOnUiThread {
                                             result.onSuccess {
                                                 summary = it.summary
-                                                if (it.followups.isNotEmpty()) followupDrafts = it.followups
+                                                if (it.followups.isNotEmpty()) {
+                                                    followupDrafts = it.followups
+                                                    draftSourceAudio = file.absolutePath
+                                                }
                                                 meetingError = if (it.followups.isEmpty())
                                                     "纪要已生成，但本次没有新待办草稿；已有草稿未清除。请检查转写原文"
                                                 else "纪要及 ${it.followups.size} 条待办草稿已生成。请到「跟进」确认"
@@ -588,6 +633,7 @@ class MainActivity : ComponentActivity() {
                                             result.onSuccess {
                                                 if (it.isNotEmpty()) {
                                                     followupDrafts = it
+                                                    draftSourceAudio = file.absolutePath
                                                     currentTab = 3
                                                     meetingError = "已生成 ${it.size} 条草稿，请核对后保存"
                                                 } else meetingError = "本次未提取到待办，已有草稿未清除"
@@ -757,8 +803,14 @@ class MainActivity : ComponentActivity() {
                         }
                         if (currentTab == 3) {
                             FollowupScreen(database, customers, selectedCustomerId,
-                                followupDrafts, if (followupDrafts.isNotEmpty()) selectedFile?.absolutePath else null,
-                                clearDraft = { followupDrafts = emptyList() },
+                                followupDrafts, draftSourceAudio,
+                                onTasksSaved = { goal, state, missing, pilot ->
+                                    followupDrafts = followupDrafts.withoutSavedTasks(
+                                        goal, state, missing, pilot)
+                                },
+                                onOpportunitySaved = {
+                                    followupDrafts = followupDrafts.withoutSavedOpportunity()
+                                },
                                 onCustomerSelected = { selectedCustomerId = it })
                         }
                         if (currentTab == 4) {
@@ -771,4 +823,14 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun recordings(): List<File> = File(filesDir, "recordings").listFiles { file -> file.isFile && file.extension == "m4a" }?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    private fun recordingDuration(file: File): String = runCatching {
+        val metadata = MediaMetadataRetriever()
+        try {
+            metadata.setDataSource(file.absolutePath)
+            val seconds = (metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L) / 1000
+            "%d:%02d".format(java.util.Locale.CHINA, seconds / 60, seconds % 60)
+        } finally { metadata.release() }
+    }.getOrDefault("时长未知")
 }

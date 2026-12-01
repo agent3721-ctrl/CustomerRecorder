@@ -34,7 +34,9 @@ private fun DueDatePicker(value: String, onChange: (String) -> Unit) {
 @Composable
 fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     initialCustomerId: Long?, drafts: List<FollowupDraft>, sourceAudio: String?,
-    clearDraft: () -> Unit, onCustomerSelected: (Long) -> Unit) {
+    onTasksSaved: (String, String, String, String) -> Unit,
+    onOpportunitySaved: () -> Unit,
+    onCustomerSelected: (Long) -> Unit) {
     var customerId by remember(initialCustomerId) { mutableStateOf(initialCustomerId) }
     var companySearch by remember { mutableStateOf("") }
     var quote by remember { mutableStateOf("") }
@@ -43,12 +45,15 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     var action by remember { mutableStateOf("") }
     var owner by remember { mutableStateOf("我") }
     var dueDate by remember { mutableStateOf("") }
-    val opportunityDraft = drafts.firstOrNull { it.opportunityGoal.isNotBlank() }
+    val opportunityDraft = drafts.firstOrNull {
+        listOf(it.opportunityGoal, it.currentState, it.missingData, it.pilot)
+            .any(String::isNotBlank)
+    }
     var goal by remember(drafts) { mutableStateOf(opportunityDraft?.opportunityGoal.orEmpty()) }
     var currentState by remember(drafts) { mutableStateOf(opportunityDraft?.currentState.orEmpty()) }
     var missingData by remember(drafts) { mutableStateOf(opportunityDraft?.missingData.orEmpty()) }
     var pilot by remember(drafts) { mutableStateOf(opportunityDraft?.pilot.orEmpty()) }
-    var editors by remember(drafts) { mutableStateOf(drafts.map {
+    var editors by remember(drafts) { mutableStateOf(drafts.filter { it.action.isNotBlank() }.map {
         DraftEditor(true, it.quote, it.description, it.missingInfo,
             it.action, it.owner.ifBlank { "我" }, it.dueDate)
     }) }
@@ -143,7 +148,8 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
             }
             runCatching { database.saveReviewedTasks(chosenId, sourceAudio, chosen) }
                 .onSuccess { count ->
-                    clearDraft(); refresh++; message = "$count 条待办已保存到当前公司"
+                    onTasksSaved(goal, currentState, missingData, pilot)
+                    refresh++; message = "$count 条待办已保存到当前公司；数字化机会草稿仍保留"
                     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
                 }.onFailure {
                     message = it.message ?: "保存失败"
@@ -223,6 +229,7 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
         runCatching { database.addOpportunity(chosenId, goal, currentState, missingData, pilot) }
             .onSuccess {
                 goal = ""; currentState = ""; missingData = ""; pilot = ""
+                onOpportunitySaved()
                 refresh++; message = "数字化机会已保存为线索"
             }.onFailure { message = it.message ?: "保存失败" }
     }, modifier = Modifier.fillMaxWidth()) { Text("保存数字化线索") }
