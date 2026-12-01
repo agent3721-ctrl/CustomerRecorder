@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity() {
             var draftSourceAudio by remember { mutableStateOf<String?>(null) }
             var currentTab by remember { mutableIntStateOf(0) }
             fun openMeeting(file: File) {
-                if (selectedFile?.absolutePath != file.absolutePath) {
+                if (draftSourceAudio != null && draftSourceAudio != file.absolutePath) {
                     followupDrafts = emptyList()
                     draftSourceAudio = null
                 }
@@ -427,6 +427,9 @@ class MainActivity : ComponentActivity() {
                                 fontWeight = FontWeight.SemiBold)
                             TextButton(onClick = { fileState.value = recordings() }) { Text("刷新") }
                         }
+                        Text("点名称打开纪要；长按名称可改名或删除",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (files.isEmpty()) {
                             Text("还没有录音", color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 24.dp))

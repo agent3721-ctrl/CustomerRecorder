@@ -53,7 +53,11 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     var currentState by remember(drafts) { mutableStateOf(opportunityDraft?.currentState.orEmpty()) }
     var missingData by remember(drafts) { mutableStateOf(opportunityDraft?.missingData.orEmpty()) }
     var pilot by remember(drafts) { mutableStateOf(opportunityDraft?.pilot.orEmpty()) }
-    var editors by remember(drafts) { mutableStateOf(drafts.filter { it.action.isNotBlank() }.map {
+    val taskDrafts = drafts.filter { it.action.isNotBlank() }
+    val taskKey = taskDrafts.map {
+        listOf(it.quote, it.description, it.missingInfo, it.action, it.owner, it.dueDate)
+    }
+    var editors by remember(taskKey) { mutableStateOf(taskDrafts.map {
         DraftEditor(true, it.quote, it.description, it.missingInfo,
             it.action, it.owner.ifBlank { "我" }, it.dueDate)
     }) }
