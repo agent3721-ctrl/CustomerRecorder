@@ -202,6 +202,8 @@ class MainActivity : ComponentActivity() {
             var meetingTitle by remember { mutableStateOf("") }
             var transcript by remember { mutableStateOf("") }
             var summary by remember { mutableStateOf("") }
+            var transcriptExpanded by remember(selectedFile?.absolutePath) { mutableStateOf(false) }
+            var summaryExpanded by remember(selectedFile?.absolutePath) { mutableStateOf(false) }
             var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
             var meetingError by remember { mutableStateOf<String?>(null) }
             var bailianKey by remember { mutableStateOf(SecretStore.load(applicationContext)) }
@@ -529,13 +531,24 @@ class MainActivity : ComponentActivity() {
                             OutlinedTextField(
                                 value = transcript, onValueChange = { transcript = it },
                                 label = { Text("转写文本（手动录入）") },
-                                modifier = Modifier.fillMaxWidth(), minLines = 4
+                                modifier = Modifier.fillMaxWidth()
+                                    .height(if (transcriptExpanded) 360.dp else 176.dp)
                             )
+                            TextButton(onClick = { transcriptExpanded = !transcriptExpanded }) {
+                                Text(if (transcriptExpanded) "收起转写文本" else "展开转写文本")
+                            }
                             OutlinedTextField(
                                 value = summary, onValueChange = { summary = it },
                                 label = { Text("会议纪要（手动编辑）") },
-                                modifier = Modifier.fillMaxWidth(), minLines = 4
+                                modifier = Modifier.fillMaxWidth()
+                                    .height(if (summaryExpanded) 360.dp else 176.dp)
                             )
+                            TextButton(onClick = { summaryExpanded = !summaryExpanded }) {
+                                Text(if (summaryExpanded) "收起会议纪要" else "展开会议纪要")
+                            }
+                            Text("长文字可在文本框内上下滑动；展开后也不会拉长整个页面。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                             OutlinedTextField(
                                 value = bailianKey, onValueChange = { bailianKey = it; keyStatus = null },
                                 label = { Text("百炼 API Key") },
