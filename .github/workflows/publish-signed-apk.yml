@@ -1,0 +1,20 @@
+name: Publish signed APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: assets/v1.0.0
+      - name: Reassemble and verify locally signed APK
+        run: |
+          cat apk.part.0* > CustomerRecorder-1.0.0-release.apk
+          echo '7ccffbf61df29b1da42c34b39714bcae3dcd390f993a0ee55f9a42c3c4d217ab  CustomerRecorder-1.0.0-release.apk' | sha256sum -c -
+      - name: Attach APK to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.0.0 CustomerRecorder-1.0.0-release.apk --repo "$GITHUB_REPOSITORY" --clobber
