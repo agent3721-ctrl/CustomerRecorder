@@ -13,22 +13,27 @@ import java.util.zip.ZipOutputStream
 
 /** User initiated, local ZIP backup. Never sends customer content over the network. */
 object BackupManager {
-    fun export(context: Context, uri: Uri): Pair<Int, Int> {
+    fun export(context: Context, uri: Uri): Triple<Int, Int, Int> {
         val data = CustomerDatabase(context).exportJson()
         val recordings = File(context.filesDir, "recordings")
             .listFiles { file -> file.isFile && file.extension == "m4a" }.orEmpty().sortedBy { it.name }
         val names = recordings.map { it.name }.toSet()
+        var missingLinks = 0
         val meetings = data.getJSONArray("meetings")
         for (i in 0 until meetings.length()) {
             val item = meetings.getJSONObject(i)
-            if (!item.isNull("audio")) require(item.getString("audio") in names) {
-                "会议录音缺失：${item.getString("audio")}" }
+            if (!item.isNull("audio") && item.getString("audio") !in names) {
+                item.put("audio", JSONObject.NULL)
+                missingLinks++
+            }
         }
         val issues = data.getJSONArray("issues")
         for (i in 0 until issues.length()) {
             val item = issues.getJSONObject(i)
-            if (!item.isNull("source_audio")) require(item.getString("source_audio") in names) {
-                "痛点关联录音缺失：${item.getString("source_audio")}" }
+            if (!item.isNull("source_audio") && item.getString("source_audio") !in names) {
+                item.put("source_audio", JSONObject.NULL)
+                missingLinks++
+            }
         }
         val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入备份文件")
         ZipOutputStream(stream.buffered()).use { zip ->
@@ -41,7 +46,7 @@ object BackupManager {
                 zip.closeEntry()
             }
         }
-        return data.getJSONArray("customers").length() to recordings.size
+        return Triple(data.getJSONArray("customers").length(), recordings.size, missingLinks)
     }
 
     /** Validates the entire archive before merging. Existing records are untouched. */

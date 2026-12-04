@@ -280,12 +280,19 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
         if (old.absolutePath == next.absolutePath) return old
         require(!next.exists()) { "已有同名录音" }
         check(old.renameTo(next)) { "重命名失败" }
+        val db = writableDatabase
         try {
-            writableDatabase.execSQL("UPDATE meetings SET audio_path = ? WHERE audio_path = ?",
+            db.beginTransaction()
+            db.execSQL("UPDATE meetings SET audio_path = ? WHERE audio_path = ?",
                 arrayOf(next.absolutePath, old.absolutePath))
+            db.execSQL("UPDATE issues SET source_audio = ? WHERE source_audio = ?",
+                arrayOf(next.absolutePath, old.absolutePath))
+            db.setTransactionSuccessful()
         } catch (error: Exception) {
             next.renameTo(old)
             throw error
+        } finally {
+            db.endTransaction()
         }
         return next
     }

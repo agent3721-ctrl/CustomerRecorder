@@ -8,9 +8,57 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.util.zip.ZipFile
+import org.json.JSONObject
 
 @RunWith(RobolectricTestRunner::class)
 class BackupRoundTripTest {
+    @Test fun renamingRecordingKeepsMeetingAndIssueBackupLinks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = CustomerDatabase(context)
+        val customerId = database.addCustomer("王工", "改名测试公司", "", "")
+        val original = File(context.filesDir, "recordings/录音20261202_121137.m4a")
+        original.parentFile!!.mkdirs()
+        original.writeBytes(byteArrayOf(1, 2, 3))
+        database.saveMeeting(original.absolutePath, customerId, "纪要", "转写", "总结")
+        database.createIssueAndTask(customerId, "原话", "痛点", "", original.absolutePath,
+            "待办", "我", "")
+        val renamed = database.renameRecording(original, "现场拜访")
+        assertEquals(renamed.absolutePath, database.meetingForAudio(renamed.absolutePath)?.audioPath)
+        val backup = File(context.cacheDir, "renamed-audio.zip")
+        assertEquals(0, BackupManager.export(context, Uri.fromFile(backup)).third)
+        ZipFile(backup).use { zip ->
+            val data = JSONObject(zip.getInputStream(zip.getEntry("data.json")).bufferedReader().readText())
+            assertEquals("现场拜访.m4a", data.getJSONArray("issues")
+                .getJSONObject(0).getString("source_audio"))
+        }
+    }
+
+    @Test fun exportsTextRecordsWhenLinkedRecordingWasLost() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = CustomerDatabase(context)
+        val customerId = database.addCustomer("李工", "缺失录音测试公司", "", "")
+        val missing = File(context.filesDir, "recordings/录音20261202_121137.m4a")
+        missing.delete()
+        database.saveMeeting(missing.absolutePath, customerId, "现场纪要", "客户原话", "处理建议")
+        database.createIssueAndTask(customerId, "客户原话", "现场痛点", "参数",
+            missing.absolutePath, "回复客户", "我", "")
+        val backup = File(context.cacheDir, "missing-audio.zip")
+        val result = BackupManager.export(context, Uri.fromFile(backup))
+        assertEquals(2, result.third)
+        val data = ZipFile(backup).use { zip ->
+            JSONObject(zip.getInputStream(zip.getEntry("data.json")).bufferedReader().readText())
+        }
+        assertTrue(data.getJSONArray("meetings").getJSONObject(0).isNull("audio"))
+        assertTrue(data.getJSONArray("issues").getJSONObject(0).isNull("source_audio"))
+        BackupManager.import(context, Uri.fromFile(backup))
+        val restored = database.listCustomers().filter { it.company == "缺失录音测试公司" }
+        assertEquals(2, restored.size)
+        val copied = restored.single { it.id != customerId }
+        assertEquals("现场痛点", database.listIssues(copied.id).single().description)
+        assertEquals("回复客户", database.listTasks(copied.id).single().action)
+    }
+
     @Test fun restoresCustomerRecordingMeetingAndFollowupWithoutReplacingExistingData() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = CustomerDatabase(context)

@@ -140,7 +140,8 @@ class MainActivity : ComponentActivity() {
                         val result = runCatching { BackupManager.export(applicationContext, uri) }
                         runOnUiThread {
                             backupStatus = result.fold(
-                                { "已导出 ${it.first} 位客户、${it.second} 段录音" },
+                                { "已导出 ${it.first} 位客户、${it.second} 段录音" +
+                                    (if (it.third > 0) "；${it.third} 处关联录音已缺失，备份中保留文字记录" else "") },
                                 { "导出失败：${it.message ?: "未知错误"}" })
                             backupBusy = false
                         }
