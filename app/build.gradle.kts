@@ -12,7 +12,23 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 22
-        versionName = "1.0.0-rc1"
+        versionName = "1.0.0"
+    }
+    signingConfigs {
+        create("customerRelease") {
+            val keyFile = System.getenv("CUSTOMERRECORDER_KEYSTORE")
+            if (!keyFile.isNullOrBlank()) {
+                storeFile = file(keyFile)
+                storePassword = System.getenv("CUSTOMERRECORDER_STORE_PASSWORD")
+                keyAlias = System.getenv("CUSTOMERRECORDER_KEY_ALIAS")
+                keyPassword = System.getenv("CUSTOMERRECORDER_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("customerRelease")
+        }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

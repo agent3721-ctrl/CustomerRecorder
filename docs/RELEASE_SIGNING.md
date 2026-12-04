@@ -1,0 +1,15 @@
+# 发布签名与升级
+
+从 1.0.0 起，正式 APK 使用固定的发布密钥。密钥、密码和客户备份不得提交到公开仓库。
+
+## 旧测试版迁移
+
+0.11.x 测试 APK 使用 GitHub 临时调试密钥签名。Android 要求包名与签名证书同时一致才能覆盖安装；仅提高版本号无法解决证书变化。因此从旧测试版升级到 1.0.0 时，需要先在旧版导出备份，核对备份文件，再卸载旧版并安装正式 APK，最后在新版导入备份。卸载会删除旧版应用私有数据；备份应包含录音。百炼 API Key 不随备份导出，需要重新填写。
+
+从 1.0.0 往后，只要保留同一包名 `com.customerrecorder`、提高 `versionCode` 并使用同一发布密钥签名，就可以直接覆盖升级。
+
+## 本地发布构建
+
+设置 `CUSTOMERRECORDER_KEYSTORE`、`CUSTOMERRECORDER_STORE_PASSWORD`、`CUSTOMERRECORDER_KEY_ALIAS`、`CUSTOMERRECORDER_KEY_PASSWORD` 环境变量后运行 `gradle :app:assembleRelease`。构建完成后用 Android SDK 的 `apksigner verify --print-certs` 核对签名证书指纹，并与前一个正式版本比较。
+
+公开 GitHub Actions 只编译和检查调试包，不自动发布调试包。正式 APK 必须经固定发布密钥签名后单独发布；任何新机器要先安全取得该密钥。丢失发布密钥将阻断同包名覆盖升级。

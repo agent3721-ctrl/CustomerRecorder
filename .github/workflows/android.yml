@@ -1,16 +1,8 @@
 name: Android APK
 on:
-  push:
-    tags:
-      - 'v*'
-    paths:
-      - 'app/**'
-      - '*.gradle.kts'
-      - 'gradle.properties'
-      - '.github/workflows/android.yml'
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -44,12 +36,3 @@ jobs:
         with:
           name: CustomerRecorder-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-      - name: Publish test APK on tagged builds
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "CustomerRecorder-${GITHUB_REF_NAME}.apk"
-          gh release create "$GITHUB_REF_NAME" "CustomerRecorder-${GITHUB_REF_NAME}.apk" \
-            --title "$GITHUB_REF_NAME 整合测试版" \
-            --notes "包含本地录音与转写、AI 纪要、客户跟进、资料检索和手动备份。调试包签名可能变化；升级前请导出旧版备份。" --prerelease
