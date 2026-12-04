@@ -8,11 +8,11 @@ android {
     compileSdk = 35
     buildToolsVersion = "35.0.0"
     defaultConfig {
-        applicationId = "com.customerrecorder"
+        applicationId = "com.customerrecorder.preview"
         minSdk = 26
         targetSdk = 35
         versionCode = 21
-        versionName = "0.11.4-test"
+        versionName = "0.11.4-contact-preview"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

@@ -118,13 +118,7 @@ class MainActivity : ComponentActivity() {
             var customerWechat by remember { mutableStateOf("") }
             var customerSearch by remember { mutableStateOf("") }
             var selectedArchiveCompanyId by remember { mutableStateOf<Long?>(null) }
-            var showContactForm by remember { mutableStateOf(false) }
             var meetingCustomerSearch by remember { mutableStateOf("") }
-            var extraContactName by remember { mutableStateOf("") }
-            var extraContactPhone by remember { mutableStateOf("") }
-            var extraContactTitle by remember { mutableStateOf("") }
-            var extraContactEmail by remember { mutableStateOf("") }
-            var extraContactWechat by remember { mutableStateOf("") }
             var customerNotes by remember { mutableStateOf("") }
             var customerError by remember { mutableStateOf<String?>(null) }
             var editingCompany by remember { mutableStateOf<Customer?>(null) }
@@ -753,7 +747,7 @@ class MainActivity : ComponentActivity() {
                                 customer.name.contains(customerSearch, true) ||
                                 contactsByCompany[customer.id].orEmpty().any { it.name.contains(customerSearch, true) }
                         }.forEach { customer ->
-                            Surface(onClick = { selectedArchiveCompanyId = customer.id; showContactForm = false },
+                            Surface(onClick = { selectedArchiveCompanyId = customer.id },
                                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (selectedArchiveCompanyId == customer.id)
@@ -761,7 +755,7 @@ class MainActivity : ComponentActivity() {
                                 Row(Modifier.fillMaxWidth().padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     RadioButton(selected = selectedArchiveCompanyId == customer.id,
-                                        onClick = { selectedArchiveCompanyId = customer.id; showContactForm = false })
+                                        onClick = { selectedArchiveCompanyId = customer.id })
                                     Column {
                                         Text(customer.company, style = MaterialTheme.typography.titleMedium)
                                         Text("${contactsByCompany[customer.id].orEmpty().size} 位联系人",
@@ -787,32 +781,6 @@ class MainActivity : ComponentActivity() {
                                             selectedCustomerId = selected.id
                                             currentTab = 3
                                         }) { Text("查看跟进") }
-                                    }
-                                    TextButton(onClick = { showContactForm = !showContactForm }) {
-                                        Text(if (showContactForm) "收起联系人表单" else "添加联系人")
-                                    }
-                                    if (showContactForm) {
-                                    OutlinedTextField(extraContactName, { extraContactName = it },
-                                        label = { Text("联系人姓名") })
-                                    OutlinedTextField(extraContactTitle, { extraContactTitle = it },
-                                        label = { Text("职务") })
-                                    OutlinedTextField(extraContactPhone, { extraContactPhone = it },
-                                        label = { Text("联系电话") })
-                                    OutlinedTextField(extraContactEmail, { extraContactEmail = it },
-                                        label = { Text("邮箱") })
-                                    OutlinedTextField(extraContactWechat, { extraContactWechat = it },
-                                        label = { Text("微信") })
-                                    Button(onClick = {
-                                        runCatching { database.addContact(selected.id, extraContactName,
-                                            extraContactTitle, extraContactPhone,
-                                            extraContactEmail, extraContactWechat) }
-                                            .onSuccess {
-                                                extraContactName = ""; extraContactTitle = ""
-                                                extraContactPhone = ""; extraContactEmail = ""
-                                                extraContactWechat = ""; contactsRefresh++
-                                                customerError = "联系人已保存"
-                                            }.onFailure { customerError = it.message ?: "保存失败" }
-                                    }) { Text("保存联系人") }
                                     }
                                 }
                             }

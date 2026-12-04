@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <application android:label="同源AI助手" android:icon="@drawable/ic_customer_recorder"
+    <application android:label="同源AI助手·预览" android:icon="@drawable/ic_customer_recorder"
         android:roundIcon="@drawable/ic_customer_recorder"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules"
