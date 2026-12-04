@@ -23,4 +23,17 @@ class ReviewedTasksTest {
         }
         assertEquals(2, db.listTasks(company).size)
     }
+
+    @Test fun savesSuggestionWithoutInventingCustomerQuote() {
+        val db = CustomerDatabase(ApplicationProvider.getApplicationContext<Context>())
+        val company = db.addCustomer("", "建议测试公司", "", "")
+        val suggestion = ReviewedTask("", "AI 根据纪要建议确认产品清单", "", "核对并回复客户", "我", "", "AI建议")
+        assertEquals(1, db.saveReviewedTasks(company, null, listOf(suggestion)))
+        val saved = db.listIssues(company).single()
+        assertEquals("", saved.quote)
+        assertEquals("AI建议", saved.evidenceType)
+        assertThrows(IllegalArgumentException::class.java) {
+            db.saveReviewedTasks(company, null, listOf(suggestion.copy(evidenceType = "客户原句")))
+        }
+    }
 }

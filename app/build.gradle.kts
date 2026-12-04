@@ -11,8 +11,8 @@ android {
         applicationId = "com.customerrecorder"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.0.0"
+        versionCode = 23
+        versionName = "1.0.1"
     }
     signingConfigs {
         create("customerRelease") {

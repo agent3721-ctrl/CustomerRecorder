@@ -96,4 +96,18 @@ class BackupRoundTripTest {
         assertEquals(1, database.listIssues(customerId).count { it.id == issueId })
         assertEquals("电机扭矩不够", database.meetingForAudio(recording.absolutePath)?.transcript)
     }
+
+    @Test fun backupPreservesSuggestionSourceWithoutCustomerQuote() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = CustomerDatabase(context)
+        val customer = database.addCustomer("", "来源备份公司", "", "")
+        database.saveReviewedTasks(customer, null, listOf(
+            ReviewedTask("", "AI 建议核对软件范围", "", "联系技术同事", "我", "", "AI建议")))
+        val backup = File(context.cacheDir, "source-roundtrip.zip")
+        BackupManager.export(context, Uri.fromFile(backup))
+        BackupManager.import(context, Uri.fromFile(backup))
+        val restored = database.listCustomers().single { it.company == "来源备份公司" && it.id != customer }
+        assertEquals("AI建议", database.listIssues(restored.id).single().evidenceType)
+        assertEquals("", database.listIssues(restored.id).single().quote)
+    }
 }

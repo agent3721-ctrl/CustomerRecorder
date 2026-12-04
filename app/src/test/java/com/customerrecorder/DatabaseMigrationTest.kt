@@ -33,4 +33,24 @@ class DatabaseMigrationTest {
         assertTrue(upgraded.listIssues(1).isEmpty())
         assertTrue(upgraded.listTasks(1).isEmpty())
     }
+
+    @Test fun upgradingVersionFourKeepsExistingIssueAndAddsEvidenceSource() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("customer_recorder.db")
+        val old = object : SQLiteOpenHelper(context, "customer_recorder.db", null, 4) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL("CREATE TABLE issues (id INTEGER PRIMARY KEY AUTOINCREMENT,customer_id INTEGER NOT NULL,quote TEXT NOT NULL,description TEXT NOT NULL,missing_info TEXT NOT NULL,source_audio TEXT,status TEXT NOT NULL,created_at INTEGER NOT NULL)")
+                db.execSQL("INSERT INTO issues VALUES (1,7,'客户原话','旧痛点','','', '待处理',123)")
+            }
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        old.writableDatabase.close()
+        old.close()
+
+        val upgraded = CustomerDatabase(context)
+        val issue = upgraded.listIssues(7).single()
+        assertEquals("客户原话", issue.quote)
+        assertEquals("客户原句", issue.evidenceType)
+        upgraded.close()
+    }
 }

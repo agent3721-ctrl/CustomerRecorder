@@ -98,7 +98,7 @@ object BackupManager {
             val backupId = digest.digest().joinToString("") { "%02x".format(it) }
             val imports = context.getSharedPreferences("restored_backups", Context.MODE_PRIVATE)
             if (imports.getBoolean(backupId, false)) return Triple(0, 0, 0)
-            require(data.getInt("version") in 1..4) { "不支持此备份版本" }
+            require(data.getInt("version") in 1..5) { "不支持此备份版本" }
             val meetings = data.getJSONArray("meetings")
             for (i in 0 until meetings.length()) {
                 val item = meetings.getJSONObject(i)

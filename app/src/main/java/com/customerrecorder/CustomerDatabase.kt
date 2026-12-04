@@ -34,13 +34,15 @@ data class Contact(val id: Long, val customerId: Long, val name: String,
     val title: String, val phone: String, val email: String, val wechat: String)
 
 data class Issue(val id: Long, val customerId: Long, val quote: String,
-    val description: String, val missingInfo: String, val sourceAudio: String?, val status: String)
+    val description: String, val missingInfo: String, val sourceAudio: String?, val status: String,
+    val evidenceType: String = "客户原句")
 
 data class FollowupTask(val id: Long, val issueId: Long, val action: String,
     val owner: String, val dueDate: String, val status: String, val result: String)
 
 data class ReviewedTask(val quote: String, val description: String, val missingInfo: String,
-    val action: String, val owner: String, val dueDate: String)
+    val action: String, val owner: String, val dueDate: String,
+    val evidenceType: String = "客户原句")
 
 data class Opportunity(val id: Long, val customerId: Long, val goal: String,
     val currentState: String, val missingData: String, val pilot: String, val status: String)
@@ -49,7 +51,7 @@ data class IssueCitation(val id: Long, val issueId: Long, val manualName: String
     val version: String, val page: Int, val excerpt: String)
 
 /** Local-only customer database. No network permission or remote sync is required. */
-class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_recorder.db", null, 4) {
+class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_recorder.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE customers (
@@ -95,6 +97,8 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
             db.execSQL("INSERT INTO contacts (customer_id,name,title,phone,email,wechat,created_at) " +
                 "SELECT id,name,'',phone,'','',created_at FROM customers WHERE TRIM(name)!=''")
         }
+        if (oldVersion in 2..4) db.execSQL(
+            "ALTER TABLE issues ADD COLUMN evidence_type TEXT NOT NULL DEFAULT '客户原句'")
     }
 
     private fun createContactsTable(db: SQLiteDatabase) {
@@ -119,7 +123,8 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
         db.execSQL("""CREATE TABLE IF NOT EXISTS issues (
             id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL,
             quote TEXT NOT NULL, description TEXT NOT NULL, missing_info TEXT NOT NULL,
-            source_audio TEXT, status TEXT NOT NULL DEFAULT '待处理', created_at INTEGER NOT NULL)""")
+            source_audio TEXT, status TEXT NOT NULL DEFAULT '待处理',
+            evidence_type TEXT NOT NULL DEFAULT '客户原句', created_at INTEGER NOT NULL)""")
         db.execSQL("""CREATE TABLE IF NOT EXISTS followup_tasks (
             id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL,
             action TEXT NOT NULL, owner TEXT NOT NULL, due_date TEXT NOT NULL,
@@ -306,13 +311,16 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
     }
 
     fun addIssue(customerId: Long, quote: String, description: String,
-                 missingInfo: String, sourceAudio: String?): Long {
-        require(quote.isNotBlank() && description.isNotBlank()) { "请填写客户原话和痛点描述" }
+                 missingInfo: String, sourceAudio: String?, evidenceType: String = "客户原句"): Long {
+        require(evidenceType in listOf("客户原句", "AI建议", "待核对")) { "无效的待办来源" }
+        require(description.isNotBlank() && (evidenceType != "客户原句" || quote.isNotBlank())) {
+            "请填写痛点描述；客户原句类型还需填写原句" }
         val values = ContentValues().apply {
             put("customer_id", customerId)
             put("quote", quote.trim())
             put("description", description.trim())
             put("missing_info", missingInfo.trim())
+            put("evidence_type", evidenceType)
             if (sourceAudio == null) putNull("source_audio") else put("source_audio", sourceAudio)
             put("created_at", System.currentTimeMillis())
         }
@@ -321,12 +329,12 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
 
     fun listIssues(customerId: Long): List<Issue> = buildList {
         readableDatabase.rawQuery(
-            "SELECT id,customer_id,quote,description,missing_info,source_audio,status " +
+            "SELECT id,customer_id,quote,description,missing_info,source_audio,status,evidence_type " +
                 "FROM issues WHERE customer_id=? ORDER BY id DESC", arrayOf(customerId.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) add(Issue(cursor.getLong(0), cursor.getLong(1),
                 cursor.getString(2), cursor.getString(3), cursor.getString(4),
-                if (cursor.isNull(5)) null else cursor.getString(5), cursor.getString(6)))
+                if (cursor.isNull(5)) null else cursor.getString(5), cursor.getString(6), cursor.getString(7)))
         }
     }
 
@@ -386,9 +394,10 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
     fun saveReviewedTasks(customerId: Long, sourceAudio: String?, tasks: List<ReviewedTask>): Int {
         require(tasks.isNotEmpty()) { "请先选择待办" }
         tasks.forEach { task ->
-            require(task.quote.isNotBlank() && task.description.isNotBlank() &&
+            require((task.evidenceType != "客户原句" || task.quote.isNotBlank()) &&
+                task.evidenceType in listOf("客户原句", "AI建议", "待核对") && task.description.isNotBlank() &&
                 task.action.isNotBlank() && task.owner.isNotBlank()) {
-                "请检查每条待办的客户原话、痛点、动作和负责人" }
+                "请检查每条待办的来源、痛点、动作和负责人" }
             if (task.dueDate.isNotBlank()) require(runCatching {
                 java.time.LocalDate.parse(task.dueDate.trim()) }.isSuccess) { "截止日请用 YYYY-MM-DD 格式" }
         }
@@ -397,7 +406,7 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
         try {
             tasks.forEach { task ->
                 val issue = addIssue(customerId, task.quote, task.description,
-                    task.missingInfo, sourceAudio)
+                    task.missingInfo, sourceAudio, task.evidenceType)
                 addTask(issue, task.action, task.owner, task.dueDate)
             }
             db.setTransactionSuccessful()
@@ -454,7 +463,7 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
     }
 
     fun exportJson(): JSONObject {
-        val result = JSONObject().put("version", 4)
+        val result = JSONObject().put("version", 5)
         val customers = JSONArray()
         readableDatabase.rawQuery(
             "SELECT id,name,company,phone,notes,created_at,office_address,site_address," +
@@ -508,7 +517,7 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
     /** Merge validated backup data; existing rows are never deleted or changed. */
     fun importJson(data: JSONObject, audioPaths: Map<String, String>): Pair<Int, Int> {
         val version = data.getInt("version")
-        require(version in 1..4) { "不支持此备份版本" }
+        require(version in 1..5) { "不支持此备份版本" }
         val customers = data.getJSONArray("customers")
         val meetings = data.getJSONArray("meetings")
         val issues = if (version >= 2) data.getJSONArray("issues") else JSONArray()
@@ -576,6 +585,7 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(context, "customer_r
                     put("quote", item.getString("quote"))
                     put("description", item.getString("description"))
                     put("missing_info", item.getString("missing_info"))
+                    put("evidence_type", item.optString("evidence_type", "客户原句"))
                     if (audioName == null) putNull("source_audio")
                     else put("source_audio", audioPaths[audioName]
                         ?: error("备份中缺少痛点关联录音：$audioName"))

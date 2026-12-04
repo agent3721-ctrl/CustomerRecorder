@@ -13,7 +13,7 @@ import java.time.LocalDate
 /** Customer facts are saved only after the user reviews and confirms these fields. */
 private data class DraftEditor(val selected: Boolean, val quote: String,
     val description: String, val missingInfo: String, val action: String,
-    val owner: String, val dueDate: String)
+    val owner: String, val dueDate: String, val evidenceType: String)
 
 @Composable
 private fun DueDatePicker(value: String, onChange: (String) -> Unit) {
@@ -55,11 +55,11 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     var pilot by remember(drafts) { mutableStateOf(opportunityDraft?.pilot.orEmpty()) }
     val taskDrafts = drafts.filter { it.action.isNotBlank() }
     val taskKey = taskDrafts.map {
-        listOf(it.quote, it.description, it.missingInfo, it.action, it.owner, it.dueDate)
+        listOf(it.quote, it.description, it.missingInfo, it.action, it.owner, it.dueDate, it.evidenceType)
     }
     var editors by remember(taskKey) { mutableStateOf(taskDrafts.map {
         DraftEditor(true, it.quote, it.description, it.missingInfo,
-            it.action, it.owner.ifBlank { "我" }, it.dueDate)
+            it.action, it.owner.ifBlank { "我" }, it.dueDate, it.evidenceType)
     }) }
     var message by remember { mutableStateOf<String?>(null) }
     var showManualFollowup by remember { mutableStateOf(false) }
@@ -114,7 +114,7 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
     if (editors.isNotEmpty()) {
         Spacer(Modifier.height(14.dp))
         Text("本次待办建议 · ${editors.size} 条", style = MaterialTheme.typography.titleLarge)
-        Text("逐条核对客户原话和 AI 建议，勾选后一次保存。负责人可修改，未提及的日期保持空白。",
+        Text("按实际行动生成，逐条核对来源和动作，勾选后一次保存。未提及的日期保持空白。",
             style = MaterialTheme.typography.bodySmall)
         editors.forEachIndexed { index, item ->
             Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -128,12 +128,28 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
                     fun update(value: DraftEditor) {
                         editors = editors.toMutableList().also { it[index] = value }
                     }
-                    if (item.selected && (item.quote.isBlank() || item.description.isBlank() ||
+                    if (item.selected && ((item.evidenceType == "客户原句" && item.quote.isBlank()) || item.description.isBlank() ||
                             item.action.isBlank() || item.owner.isBlank())) {
                         Text("请补齐带 * 的字段后保存", color = MaterialTheme.colorScheme.error)
                     }
-                    OutlinedTextField(item.quote, { update(item.copy(quote = it)) },
-                        label = { Text("客户原话 *") }, modifier = Modifier.fillMaxWidth())
+                    Text("依据来源：${item.evidenceType}", style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                        listOf("客户原句", "AI建议", "待核对").forEach { type ->
+                            FilterChip(selected = item.evidenceType == type,
+                                onClick = { update(item.copy(evidenceType = type)) },
+                                label = { Text(type) })
+                            Spacer(Modifier.width(8.dp))
+                        }
+                    }
+                    OutlinedTextField(item.quote, { changed ->
+                        update(item.copy(quote = changed,
+                            evidenceType = if (changed == item.quote) item.evidenceType else "待核对"))
+                    }, label = { Text(if (item.evidenceType == "客户原句") "转写原句 *" else "转写原句（可留空）") },
+                        modifier = Modifier.fillMaxWidth())
+                    if (item.evidenceType == "AI建议") Text("这是建议动作，未找到逐字对应的客户原句。",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (item.evidenceType == "待核对") Text("原句或来源尚未核实；保存后仍会标注待核对。",
+                        style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(item.description, { update(item.copy(description = it)) },
                         label = { Text("观察到的痛点 / 来源 *") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(item.missingInfo, { update(item.copy(missingInfo = it)) },
@@ -148,7 +164,8 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
         }
         Button(onClick = {
             val chosen = editors.filter { it.selected }.map {
-                ReviewedTask(it.quote, it.description, it.missingInfo, it.action, it.owner, it.dueDate)
+                ReviewedTask(it.quote, it.description, it.missingInfo, it.action, it.owner, it.dueDate,
+                    it.evidenceType)
             }
             runCatching { database.saveReviewedTasks(chosenId, sourceAudio, chosen) }
                 .onSuccess { count ->
@@ -258,7 +275,8 @@ fun FollowupScreen(database: CustomerDatabase, customers: List<Customer>,
         Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             Column(Modifier.padding(14.dp)) {
                 Text(issue.description, style = MaterialTheme.typography.titleMedium)
-                Text("客户原话：${issue.quote}")
+                Text("依据来源：${issue.evidenceType}")
+                if (issue.quote.isNotBlank()) Text("转写原句：${issue.quote}")
                 if (issue.missingInfo.isNotBlank()) Text("待核实：${issue.missingInfo}")
                 Text("状态：${issue.status}")
                 database.listCitations(issue.id).forEach { citation ->

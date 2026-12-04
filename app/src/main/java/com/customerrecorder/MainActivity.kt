@@ -640,7 +640,7 @@ class MainActivity : ComponentActivity() {
                                     meetingError = "正在从转写文本提取跟进草稿；只发送文字到百炼"
                                     Thread {
                                         val result = runCatching {
-                                            BailianClient.extractFollowups(bailianKey, transcript)
+                                            BailianClient.extractFollowups(bailianKey, transcript, summary)
                                         }
                                         runOnUiThread {
                                             result.onSuccess {

@@ -7,7 +7,7 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class FollowupDraftTest {
-    @Test fun combinesFiveActionsIntoAtMostThreeWithoutDroppingActions() {
+    @Test fun keepsFiveIndependentActionsWithoutArbitraryCap() {
         val source = "请提供电机清单，确认驱动器参数，介绍工业软件、上位机开发和采购支持"
         val actions = listOf("电机清单", "驱动器参数", "工业软件", "上位机开发", "采购支持")
         val json = org.json.JSONObject().put("summary", "待办：" + actions.joinToString("；"))
@@ -16,7 +16,7 @@ class FollowupDraftTest {
                     .put("description", "客户询问资料").put("action", it)) }
             }).toString()
         val result = BailianClient.parseMeetingDraft(json, source)
-        assertTrue(result.followups.size <= 3)
+        assertEquals(5, result.followups.size)
         actions.forEach { action -> assertTrue(result.followups.any { it.action.contains(action) }) }
     }
 
@@ -36,6 +36,7 @@ class FollowupDraftTest {
         assertEquals(2, result.followups.size)
         assertEquals("提供电机清单", result.followups[0].action)
         assertTrue(result.followups.none { it.quote.isNotBlank() })
+        assertTrue(result.followups.all { it.evidenceType == "待核对" })
     }
 
     @Test fun meetingDraftKeepsSummaryAndOnlyTranscriptBackedFollowup() {
@@ -70,5 +71,17 @@ class FollowupDraftTest {
         assertTrue(draft.opportunityGoal.isBlank())
         val invented = raw.replace("这个电机扭矩不够", "客户已同意采购新电机")
         assertTrue(BailianClient.parseFollowupDraft(invented, source).quote.isBlank())
+        assertEquals("待核对", BailianClient.parseFollowupDraft(invented, source).evidenceType)
+    }
+
+    @Test fun mergesOnlySameActionWithSameOwnerAndDate() {
+        val drafts = listOf(
+            FollowupDraft("原句", "资料请求", "", "提供电机清单", "", "", "", "", "张工", "2026-12-10"),
+            FollowupDraft("原句", "重复请求", "", "提供电机清单", "", "", "", "", "张工", "2026-12-10"),
+            FollowupDraft("原句", "另一期限", "", "提供电机清单", "", "", "", "", "张工", "2026-12-12"),
+            FollowupDraft("原句", "另一负责人", "", "提供电机清单", "", "", "", "", "李工", "2026-12-10"))
+        val result = BailianClient.coalesceDrafts(drafts)
+        assertEquals(3, result.size)
+        assertTrue(result.first().description.contains("重复请求"))
     }
 }

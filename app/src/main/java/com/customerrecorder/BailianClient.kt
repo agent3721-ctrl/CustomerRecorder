@@ -8,7 +8,8 @@ import java.net.URL
 data class FollowupDraft(
     val quote: String, val description: String, val missingInfo: String,
     val action: String, val opportunityGoal: String, val currentState: String,
-    val missingData: String, val pilot: String, val owner: String = "", val dueDate: String = ""
+    val missingData: String, val pilot: String, val owner: String = "", val dueDate: String = "",
+    val evidenceType: String = "客户原句"
 )
 
 data class MeetingDraft(val summary: String, val followups: List<FollowupDraft>)
@@ -39,10 +40,13 @@ internal object BailianClient {
             "请忠实整理任何主题的会议，不因内容与工业自动化无关而拒绝。" +
             MEETING_DETAIL_RULES + "只输出 JSON 对象：" +
             "summary 为按上述栏目分行的详细中文纪要；" +
-            "followups 为待办草稿数组，优先合并同类动作成 2 条，最多 3 条；不要把同一资料请求拆成多条。每条字段 quote,description,missingInfo,action," +
+            "followups 从 summary 的待办与原始转写中提取可执行的下一步动作，条数由实际独立事项决定，可以为 0 条，不设固定条数。" +
+            "同一交付物的重复请求合并；不同交付物、负责人或截止日期的动作分别保留。不要为凑数拆分或编造事项。" +
+            "每条字段 quote,description,missingInfo,action," +
             "opportunityGoal,currentState,missingData,pilot,owner,dueDate。没有明确待办时为空数组。" +
             "客户询问资料、参数或开发能力时，可提出需人工确认的回复动作，不必已有承诺。" +
-            "quote 必须是转写原文中的短句；没有的字段填空字符串。不得编造型号、参数、日期或承诺。",
+            "quote 只能是转写原文中逐字一致的短句；若只是根据纪要提出的建议，quote 留空并在 description 标明 AI 建议。" +
+            "没有的字段填空字符串。不得编造型号、参数、负责人、日期或承诺。",
             transcript)
         return parseMeetingDraft(raw, transcript)
     }
@@ -64,20 +68,22 @@ internal object BailianClient {
     }
 
     internal fun coalesceDrafts(drafts: List<FollowupDraft>): List<FollowupDraft> {
-        if (drafts.size <= 3) return drafts
-        fun join(values: List<String>) = values.filter { it.isNotBlank() }.distinct().joinToString("；")
-        return drafts.chunked((drafts.size + 2) / 3).map { group ->
+        // Merge exact duplicate actions only. A numeric cap or positional grouping can
+        // silently combine unrelated commitments and lose their owners or dates.
+        fun key(draft: FollowupDraft) = Triple(
+            draft.action.trim().replace(Regex("\\s+"), ""), draft.owner.trim(), draft.dueDate.trim())
+        fun join(values: List<String>) = values.filter(String::isNotBlank).distinct().joinToString("；")
+        return drafts.groupBy(::key).values.map { group ->
+            val supported = group.firstOrNull { it.evidenceType == "客户原句" && it.quote.isNotBlank() }
             group.first().copy(
-                quote = group.map { it.quote }.firstOrNull { it.isNotBlank() }.orEmpty(),
+                quote = supported?.quote.orEmpty(),
+                evidenceType = supported?.evidenceType ?: if (group.any { it.evidenceType == "待核对" }) "待核对" else "AI建议",
                 description = join(group.map { it.description }),
                 missingInfo = join(group.map { it.missingInfo }),
-                action = join(group.map { it.action }),
                 opportunityGoal = join(group.map { it.opportunityGoal }),
                 currentState = join(group.map { it.currentState }),
                 missingData = join(group.map { it.missingData }),
-                pilot = join(group.map { it.pilot }),
-                owner = group.map { it.owner }.distinct().singleOrNull().orEmpty(),
-                dueDate = group.map { it.dueDate }.distinct().singleOrNull().orEmpty()
+                pilot = join(group.map { it.pilot })
             )
         }
     }
@@ -99,19 +105,21 @@ internal object BailianClient {
                 if (action.isNotBlank() && action != "未提及") actions.add(action)
             }
         }
-        return actions.take(8).map { action ->
+        return actions.map { action ->
             FollowupDraft("", "AI 从纪要整理，需核对客户原话", "", action,
-                "", "", "", "")
+                "", "", "", "", evidenceType = "待核对")
         }
     }
 
-    fun extractFollowups(apiKey: String, transcript: String): List<FollowupDraft> {
+    fun extractFollowups(apiKey: String, transcript: String, summary: String = ""): List<FollowupDraft> {
         val raw = request(apiKey,
-            "从原文提取 2 条左右待办，合并同类动作，最多 3 条。只输出 JSON 对象，字段 followups 为数组。" +
+            "根据已整理的纪要和转写原文提取独立、可执行的待办。数量随实际事项变化，没有就返回空数组。" +
+            "重复交付物合并；不同交付物、负责人或截止日期分开。只输出 JSON 对象，字段 followups 为数组。" +
             "每条包含 quote,description,missingInfo,action,opportunityGoal,currentState," +
-            "missingData,pilot,owner,dueDate。quote 必须逐字出现于原文；没有明确负责人和日期则填空。" +
+            "missingData,pilot,owner,dueDate。quote 必须逐字出现于转写原文；没有直接原句的建议 quote 留空。" +
+            "没有明确负责人和日期则填空。" +
             "客户明确要求、我方承诺、AI 建议须在 description 中说明来源，不要编造事实。",
-            transcript)
+            "会议纪要：\n$summary\n转写原文：\n$transcript")
         val parsed = JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1))
         val array = parsed.optJSONArray("followups") ?: JSONArray()
         return coalesceDrafts((0 until array.length()).mapNotNull { index ->
@@ -164,11 +172,13 @@ internal object BailianClient {
         val json = JSONObject(raw.substring(start, end + 1))
         fun field(key: String) = if (json.isNull(key)) "" else json.optString(key).trim()
         val quote = field("quote")
+        val supportedQuote = quote.isNotBlank() && transcript.contains(quote)
         return FollowupDraft(
-            if (quote.isNotBlank() && transcript.contains(quote)) quote else "",
+            if (supportedQuote) quote else "",
             field("description"), field("missingInfo"), field("action"),
             field("opportunityGoal"), field("currentState"),
-            field("missingData"), field("pilot"), field("owner"), field("dueDate"))
+            field("missingData"), field("pilot"), field("owner"), field("dueDate"),
+            when { supportedQuote -> "客户原句"; quote.isNotBlank() -> "待核对"; else -> "AI建议" })
     }
 
     private fun request(apiKey: String, system: String, transcript: String): String {
