@@ -14,4 +14,6 @@
 
 设置 `CUSTOMERRECORDER_KEYSTORE`、`CUSTOMERRECORDER_STORE_PASSWORD`、`CUSTOMERRECORDER_KEY_ALIAS`、`CUSTOMERRECORDER_KEY_PASSWORD` 环境变量后运行 `gradle :app:assembleRelease`。构建完成后用 Android SDK 的 `apksigner verify --print-certs` 核对签名证书指纹，并与前一个正式版本比较。
 
-公开 GitHub Actions 只编译和检查调试包，不自动发布调试包。正式 APK 必须经固定发布密钥签名后单独发布；任何新机器要先安全取得该密钥。丢失发布密钥将阻断同包名覆盖升级。
+公开 GitHub Actions 的常规工作流只编译和检查调试包，不自动发布调试包。正式 APK 必须经固定发布密钥签名后单独发布；任何新机器要先安全取得该密钥。丢失发布密钥将阻断同包名覆盖升级。
+
+发布附件时，先把本地已签名 APK 分成单个小于 GitHub 100 MB 限制的 `apk.part.00` 等文件，暂存到独立的临时 `assets/*` 分支。创建对应 Release 后，运行 `Publish signed APK` 工作流，输入发布标签、临时分支、文件名、完整 APK 的 SHA-256 和 versionCode。工作流重组 APK，核对哈希、包名、版本号和上述固定签名证书，再上传到 Release。确认附件可下载后删除临时分支。不要把密钥或密码放进分支。

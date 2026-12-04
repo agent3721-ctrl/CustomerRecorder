@@ -1,0 +1,55 @@
+name: Publish signed APK
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag
+        required: true
+        type: string
+      staging_ref:
+        description: Temporary branch containing apk.part.00, apk.part.01, ...
+        required: true
+        type: string
+      asset_name:
+        description: APK filename in the release
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 of the locally signed APK
+        required: true
+        type: string
+      version_code:
+        description: Expected Android versionCode
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.staging_ref }}
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "build-tools;35.0.0"
+      - name: Verify reassembled APK and fixed signing certificate
+        env:
+          ASSET_NAME: ${{ inputs.asset_name }}
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+          EXPECTED_VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          cat apk.part.0* > "$ASSET_NAME"
+          echo "$EXPECTED_SHA256  $ASSET_NAME" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$ASSET_NAME"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$ASSET_NAME" |
+            grep -F 'dd0a0d7bc1101eb500088400baae53fbcf42316892f9a05a26f795f9a354dac1'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$ASSET_NAME" |
+            grep -F "package: name='com.customerrecorder' versionCode='$EXPECTED_VERSION_CODE'"
+      - name: Attach verified APK to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: gh release upload "$RELEASE_TAG" "$ASSET_NAME" --repo "$GITHUB_REPOSITORY" --clobber
